@@ -538,6 +538,17 @@
 .ot-inline{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ot-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 .ot-modal.xl{width:min(960px,100%)}
+.ot-import-steps{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 11px;font-size:10.5px;color:var(--dim)}
+.ot-import-step{display:inline-flex;align-items:center;padding:3px 9px;border-radius:99px;background:rgba(255,255,255,.035);border:1px solid var(--line)}
+.ot-import-step.on{color:#9decdc;border-color:rgba(53,226,195,.32);background:rgba(53,226,195,.075)}
+.ot-import-folder{display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px dashed rgba(53,226,195,.32);border-radius:12px;background:rgba(53,226,195,.04);flex-wrap:wrap}
+.ot-import-folder.chosen{border-style:solid;border-color:rgba(53,226,195,.42);background:rgba(53,226,195,.075)}
+.ot-import-folder-ic{width:42px;height:42px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:rgba(53,226,195,.12);color:var(--mint);flex-shrink:0}
+.ot-import-folder-main{min-width:180px;flex:1}
+.ot-import-folder-name{font-size:13.5px;font-weight:730;display:block;word-break:break-word}
+.ot-import-folder-path{font-size:10.5px;color:var(--muted);line-height:1.55;word-break:break-all;margin-top:2px}
+.ot-import-fallback{margin:11px 0 12px;display:flex;flex-direction:column;gap:5px}
+.ot-import-note{font-size:11px;color:var(--dim);line-height:1.7;margin-top:9px;background:rgba(0,0,0,.14);border:1px solid rgba(120,180,170,.1);border-radius:9px;padding:8px 10px}
 .ot-node .ot-node-hint{font-size:9.5px;color:var(--dim);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .ot-node:hover .ot-node-hint{color:var(--mint)}
 .ot-cost-row.clickable{cursor:pointer;border-radius:8px;padding:6px 5px;transition:background .12s}
@@ -1528,6 +1539,79 @@
           )
         }
 
+        function ImportProjectModal(props) {
+          var s = useStore()
+          var cs = React.useState('')
+          var cwd = cs[0], setCwd = cs[1]
+          var gs = React.useState('')
+          var goal = gs[0], setGoal = gs[1]
+          var submitting = !!s.busy['project-import']
+          var picking = !!s.busy['project-folder-pick']
+          var busy = submitting || picking
+
+          function browse() {
+            if (busy) return
+            act('project-folder-pick', 'pickProjectFolder', { initialDir: String(cwd || '').trim() || props.initialDir || '' }).then(function (r) {
+              if (!r || r.canceled || !r.path) return
+              setCwd(r.path)
+            })
+          }
+          function submit(e) {
+            if (e && e.preventDefault) e.preventDefault()
+            if (busy) return
+            var dir = String(cwd || '').trim()
+            var text = String(goal || '').trim()
+            if (!dir) { notify('error', '请先选择已有项目文件夹，或粘贴文件夹的绝对路径'); return }
+            if (!text) { notify('error', '请用客户口吻描述这次要在已有项目里完成什么需求'); return }
+            act('project-import', 'importProject', { cwd: dir, goal: text }, '已关联已有项目；下一步让产品经理把需求整理为 PRD').then(function (r) {
+              if (!r) return
+              var prj = r.project
+              if (!prj && r.state && Array.isArray(r.state.projects)) prj = r.state.projects.find(function (x) { return x.id === r.state.activeProjectId }) || null
+              if (props.onClose) props.onClose()
+              if (prj && prj.id) act('requirements-analyze', 'analyzeRequirements', { projectId: prj.id }, '产品经理已完成 PRD，请确认或补充需求')
+            })
+          }
+
+          var trimmed = String(cwd || '').trim().replace(/[\\/]+$/, '')
+          var parts = trimmed ? trimmed.split(/[\\/]/) : []
+          var base = parts.length ? (parts[parts.length - 1] || trimmed) : ''
+          return h(Modal, { title: '导入已有项目 · 选文件夹，说需求', sub: '直接使用本机已有项目目录：不复制、不移动、不需要填写项目名与工作目录。选好文件夹后只写需求，产品经理会整理成 PRD 交给你确认。', icon: 'folder', wide: true, onClose: props.onClose, busy: busy },
+            h('form', { onSubmit: submit },
+              h('div', { className: 'ot-import-steps' },
+                h('span', { className: 'ot-import-step' + (cwd.trim() ? ' on' : '') }, '① 选择已有项目文件夹'),
+                h('span', { className: 'ot-import-step' + (goal.trim() ? ' on' : '') }, '② 描述需求'),
+                h('span', { className: 'ot-import-step' }, '③ 确认 PRD')
+              ),
+              h('div', { className: 'ot-import-folder' + (cwd.trim() ? ' chosen' : '') },
+                h('div', { className: 'ot-import-folder-ic' }, h(Icon, { name: cwd.trim() ? 'checkCircle' : 'folder', size: 22 })),
+                h('div', { className: 'ot-import-folder-main' },
+                  h('b', { className: 'ot-import-folder-name' }, cwd.trim() ? (base || cwd.trim()) : '还没有选择项目文件夹'),
+                  cwd.trim()
+                    ? h('div', { className: 'ot-import-folder-path ot-mono' }, cwd.trim())
+                    : h('div', { className: 'ot-hint' }, '点击右侧按钮打开系统文件夹选择框。所选文件夹必须在运行 DSH 的本机上。')
+                ),
+                h('button', { type: 'button', className: 'ot-btn sm', onClick: browse, disabled: busy }, picking ? h(Spinner) : h(Icon, { name: 'folder', size: 13 }), picking ? '等待选择…' : (cwd.trim() ? '更换文件夹' : '选择文件夹…'))
+              ),
+              h('div', { className: 'ot-import-fallback' },
+                h('label', { className: 'ot-label', htmlFor: 'ot-import-cwd' }, '或直接粘贴文件夹的绝对路径'),
+                h('input', { id: 'ot-import-cwd', className: 'ot-input ot-mono', value: cwd, placeholder: '例如 C:\\Users\\你\\Projects\\my-app', onChange: function (e) { setCwd(e.target.value) } }),
+                h('div', { className: 'ot-hint' }, '系统选择框打不开时可用这里。文件夹必须已经存在且包含文件；项目名称会自动使用文件夹名' + (base ? '「' + base + '」' : '') + '，之后可在项目设置中修改。')
+              ),
+              h(Field, { label: '这次想在这个项目里做什么？', required: true, hint: '直接说需求：要新增或修改什么、给谁用、希望达到什么效果。不用再填项目名、客户或工作目录，也不用先手动拆任务。' },
+                h('textarea', { className: 'ot-textarea', rows: 5, value: goal, placeholder: '例如：这是一个已有的 React 商城项目。请帮我加一个订单导出功能：订单列表可以按日期筛选，导出当前筛选结果为 CSV，包含订单号、金额、状态；导出的文件在 Excel 打开中文不乱码，并补上对应的测试。', onChange: function (e) { setGoal(e.target.value) } })
+              ),
+              h('div', { className: 'ot-import-note' },
+                h('div', null, h(Icon, { name: 'file', size: 12, style: { display: 'inline', verticalAlign: '-2px', marginRight: '5px' } }), '导入后直接进入「产品经理分析需求 → 你确认 PRD」。OneTeam 只会在原文件夹内工作；如果已有同名的 OneTeam PRD 文件，会自动换名保存，不覆盖原文件。'),
+                h('div', { style: { marginTop: '4px' } }, h(Icon, { name: 'folder', size: 12, style: { display: 'inline', verticalAlign: '-2px', marginRight: '5px' } }), '执行阶段会在该文件夹写入交付物，建议先在原项目中提交 Git 或做好备份。预算、并行度、模型等默认值之后可在「项目设置 / 团队身份」里调整。')
+              ),
+              h('div', { className: 'ot-modal-foot' },
+                h('button', { type: 'button', className: 'ot-btn ghost', disabled: busy, onClick: props.onClose }, '取消'),
+                h('button', { type: 'submit', className: 'ot-btn primary', disabled: busy }, submitting ? h(Spinner) : h(Icon, { name: 'spark', size: 13 }), submitting ? '正在导入…' : (picking ? '选择文件夹中…' : '导入并生成 PRD'))
+              )
+            )
+          )
+        }
+
         function TaskModal(props) {
           var s = useStore()
           var existing = props.task
@@ -1616,6 +1700,8 @@
           var open = op[0], setOpen = op[1]
           var pm = React.useState(null)
           var projectModal = pm[0], setProjectModal = pm[1]
+          var im = React.useState(false)
+          var importModal = im[0], setImportModal = im[1]
           var tm = React.useState(null)
           var taskModal = tm[0], setTaskModal = tm[1]
           React.useEffect(function () {
@@ -1623,6 +1709,7 @@
             if (p && p.tasks) p.tasks.forEach(function (t) { if (t.status === 'failed' || t.status === 'reworking') init[t.id] = true })
             setOpen(init)
             setTaskModal(null)
+            setImportModal(false)
           }, [p && p.id])
           function toggleTask(id) { setOpen(function (prev) { var n = Object.assign({}, prev); if (n[id]) delete n[id]; else n[id] = true; return n }) }
           function busyOf(k) { return !!(s.busy && s.busy[k]) }
@@ -1676,11 +1763,13 @@
               p ? h(StatusPill, { status: p.status }) : null
             ),
             h('div', { className: 'ot-toolbar-right' },
-              h('button', { type: 'button', className: 'ot-btn primary sm', onClick: function () { setProjectModal({ project: null }) } }, h(Icon, { name: 'plus', size: 13 }), '新建项目')
+              h('button', { type: 'button', className: 'ot-btn primary sm', onClick: function () { setImportModal(true) } }, h(Icon, { name: 'folder', size: 13 }), '导入已有项目'),
+              h('button', { type: 'button', className: 'ot-btn ghost sm', onClick: function () { setProjectModal({ project: null }) } }, h(Icon, { name: 'plus', size: 13 }), '新建项目')
             )
           )
           var modals = h(React.Fragment, null,
             projectModal ? h(ProjectModal, { data: data, project: projectModal.project, onClose: function () { setProjectModal(null) } }) : null,
+            importModal ? h(ImportProjectModal, { initialDir: p ? p.cwd : '', onClose: function () { setImportModal(false) } }) : null,
             taskModal && p ? h(TaskModal, { data: data, project: p, task: taskModal.task, onClose: function () { setTaskModal(null) } }) : null
           )
           if (!p) {
@@ -1689,9 +1778,12 @@
               h('div', { className: 'ot-card' },
                 h('div', { className: 'ot-empty', style: { padding: '38px 18px' } },
                   h('span', { className: 'ot-empty-ic' }, h(Icon, { name: 'folder', size: 34 })),
-                  h('b', { style: { fontSize: '14px' } }, '从第一个项目开始'),
-                  h('span', null, '客户写下原始需求 → 产品经理 DeepSeek Harness 整理成 PRD → 客户确认 → 总监池拆解（Codex 第一优先 / DeepSeek 备用）→ 专家执行，复杂任务由总监攻坚 → 逐单验收 → 项目终验出报告。'),
-                  h('button', { type: 'button', className: 'ot-btn primary', style: { marginTop: '4px' }, onClick: function () { setProjectModal({ project: null }) } }, h(Icon, { name: 'plus', size: 13 }), '新建第一个项目')
+                  h('b', { style: { fontSize: '14px' } }, '已有项目，选文件夹写需求；或从零新建'),
+                  h('span', null, '已有项目：选择文件夹 → 描述这次的需求 → 产品经理整理 PRD → 你确认后由总监池拆解并分派团队执行。全程在原文件夹内工作，不复制、不移动已有代码。'),
+                  h('div', { className: 'ot-inline', style: { gap: '7px', marginTop: '4px', justifyContent: 'center' } },
+                    h('button', { type: 'button', className: 'ot-btn primary', onClick: function () { setImportModal(true) } }, h(Icon, { name: 'folder', size: 13 }), '导入已有项目'),
+                    h('button', { type: 'button', className: 'ot-btn ghost', onClick: function () { setProjectModal({ project: null }) } }, h(Icon, { name: 'plus', size: 13 }), '新建空白项目')
+                  )
                 )
               ),
               modals
@@ -1764,6 +1856,7 @@
                 h('div', { className: 'ot-project-titleline' },
                   h('h2', { className: 'ot-project-name' }, p.name),
                   h(StatusPill, { status: p.status }),
+                  p.imported ? h(Pill, { tone: 'cyan' }, h(Icon, { name: 'folder', size: 10 }), '已有项目') : null,
                   p.budgetUsd ? h(Pill, { tone: 'amber' }, '预算 ' + usd(p.budgetUsd)) : null,
                   p.finalReview && p.finalReview.verdict === 'pass' ? h(Pill, { tone: 'ok' }, h(Icon, { name: 'checkCircle', size: 11 }), '已通过总监终验') : null
                 ),

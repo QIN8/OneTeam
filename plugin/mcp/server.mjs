@@ -859,6 +859,25 @@ async function handleProject(args) {
       `下一步：oneteam_requirements {action:"analyze", projectId:"${p.id}"} 让产品经理分析需求并撰写 PRD（长耗时：先返回受理回执，随后轮询 oneteam_project {action:"get", projectId:"${p.id}"}）。`,
     ].join('\n'))
   }
+  if (action === 'import') {
+    const cwd = typeof args.cwd === 'string' ? args.cwd.trim() : ''
+    const goal = typeof args.goal === 'string' ? args.goal.trim() : ''
+    if (!cwd) throw new ToolError('CWD_REQUIRED', '导入已有项目需要 cwd（已有文件夹的绝对路径）。', '先询问用户要接入哪个项目文件夹，再传 cwd（原始需求放 goal）。')
+    if (!goal) throw new ToolError('GOAL_REQUIRED', '导入已有项目需要 goal（这次要在已有项目里做什么）。', '用一句话描述需求；确认需要 PRD 再继续。')
+    const fields = pick(args, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec'])
+    fields.cwd = cwd
+    fields.goal = goal
+    const body = ensureOk(await callBridge('importProject', fields))
+    const st = body.state
+    const p = (st?.projects || []).find((x) => x.id === body.project?.id) || body.project
+    return okText([
+      `已导入已有项目 ${p.id} · ${p.name}（status=${p.status}，已成为当前激活项目）。`,
+      `- 工作目录：${p.cwd}（直接在原目录工作，不复制文件，不改动已有源码或文档）。`,
+      `- 执行参数：maxParallel=${p.maxParallel}｜maxRework=${p.maxRework}｜taskMaxTurns=${p.taskMaxTurns}｜reviewTimeoutSec=${p.reviewTimeoutSec}｜预算=${p.budgetUsd == null ? '未设置' : money(p.budgetUsd)}`,
+      '',
+      `下一步：oneteam_requirements {action:"analyze", projectId:"${p.id}"} 让产品经理按 goal 分析需求并写 PRD（长耗时：先返回受理回执，随后轮询 oneteam_project {action:"get", projectId:"${p.id}"} 等待 requirements.status="done"）。已有项目不需要再走建空目录或填一堆项目初始化字段。`,
+    ].join('\n'))
+  }
   if (action === 'get') {
     const projectId = await resolveProjectId(args.projectId)
     const st = await getState()
@@ -890,7 +909,7 @@ async function handleProject(args) {
     const lines = [`# OneTeam 项目报告 · ${projectId}`, `- 路径：${body.path || '—'}｜更新：${body.updatedAt || '—'}`, '', cutBlock(body.report || '（报告为空）', 40_000)]
     return okText(lines.join('\n'))
   }
-  throw new ToolError('UNKNOWN_PROJECT_ACTION', `未知 action：${action}`, '可用 action：list、get、create、update、delete、activate、report。')
+  throw new ToolError('UNKNOWN_PROJECT_ACTION', `未知 action：${action}`, '可用 action：list、get、create、import、update、delete、activate、report。')
 }
 
 async function handleRequirements(args) {
@@ -1042,18 +1061,18 @@ const TOOLS = [
   },
   {
     name: 'oneteam_project',
-    description: '管理 OneTeam 项目。action=list 列出项目；get 查看项目详情（summary 默认；detail:"full" 返回 PRD 正文、工单交付物/验收标准/验收结果、执行报告、事件）；create 创建项目（必填 name、goal；可选 customer、cwd、budgetUsd、maxParallel 1-3、maxRework 0-3、taskMaxTurns 2-120 默认 40、reviewTimeoutSec 60-3600）；update 修改这些字段（传 patch 对象或顶层字段）；delete 删除（运行中不可删）；activate 设为当前激活项目；report 生成/读取项目报告（refresh:true 强制重写）。',
+    description: '管理 OneTeam 项目。action=list 列出项目；get 查看项目详情（summary 默认；detail:"full" 返回 PRD 正文、工单交付物/验收标准/验收结果、执行报告、事件）；create 从零创建项目（必填 name、goal；可选 customer、cwd、budgetUsd、maxParallel 1-3、maxRework 0-3、taskMaxTurns 2-120 默认 40、reviewTimeoutSec 60-3600）；import 直接接入用户已有项目文件夹（必填 cwd=已有文件夹绝对路径、goal=这次要做的事；name 可选默认取文件夹名；可选 budgetUsd 等执行参数；直接在原目录工作，不复制文件、不建空白项目、不改已有源码）；update 修改字段（传 patch 对象或顶层字段）；delete 删除（运行中不可删）；activate 设为当前激活项目；report 生成/读取项目报告（refresh:true 强制重写）。已有项目优先用 import，下一步调用 oneteam_requirements analyze。',
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['list', 'get', 'create', 'update', 'delete', 'activate', 'report'], description: 'list / get / create / update / delete / activate / report' },
+        action: { type: 'string', enum: ['list', 'get', 'create', 'import', 'update', 'delete', 'activate', 'report'], description: 'list / get / create / import / update / delete / activate / report' },
         projectId: PROJECT_ID,
         detail: DETAIL,
-        name: { type: 'string', description: 'create 必填 / update：项目名称（≤80 字）' },
-        goal: { type: 'string', description: 'create 必填 / update：项目目标（≤12000 字）' },
+        name: { type: 'string', description: 'create 必填 / import 可选（默认取已有文件夹名）/ update：项目名称（≤80 字）' },
+        goal: { type: 'string', description: 'create 与 import 必填 / update：项目目标或这次需求（≤12000 字）' },
         customer: { type: 'string', description: '客户名称' },
-        cwd: { type: 'string', description: '工作目录（绝对路径；省略默认 ~/OneTeamWorkspace）' },
+        cwd: { type: 'string', description: '工作目录（绝对路径）。create 省略时默认 ~/OneTeamWorkspace；import 必填，必须是已存在的文件夹（空文件夹不行，同一文件夹不能重复接入）' },
         budgetUsd: { type: ['number', 'null'], description: '预算（美元，>0；null 表示清除预算）' },
         maxParallel: { type: 'integer', minimum: 1, maximum: 3, description: '并行执行上限（1-3）' },
         maxRework: { type: 'integer', minimum: 0, maximum: 3, description: '单工单最大返工次数（0-3）' },
@@ -1125,7 +1144,7 @@ const TOOLS = [
 
 const SERVER_INSTRUCTIONS = [
   'OneTeam：DeepSeek Harness 里的多 Agent 软件公司指挥台（产品经理 → 总监拆解 → 工单执行 → 逐单验收 → 项目终验 → 报告）。',
-  '标准流程：oneteam_status 总览 → oneteam_project {action:"create", name, goal} → oneteam_requirements {action:"analyze"}（长耗时，先受理）→ 轮询 oneteam_project {action:"get"} 等待 requirements.status="done" → 阅读 PRD → oneteam_requirements {action:"confirm", version} → oneteam_plan → 轮询直到 tasks 出现 → 可选 oneteam_tasks 调整 → oneteam_control {action:"start"} → 轮询 oneteam_status / oneteam_project get。',
+  '标准流程：oneteam_status 总览 → 新建项目用 oneteam_project {action:"create", name, goal}；用户已有项目文件夹则用 oneteam_project {action:"import", cwd:"已有文件夹绝对路径", goal:"需求"}（不复制文件，直接在原目录工作，name 可省）→ oneteam_requirements {action:"analyze"}（长耗时，先受理）→ 轮询 oneteam_project {action:"get"} 等待 requirements.status="done" → 阅读 PRD → oneteam_requirements {action:"confirm", version} → oneteam_plan → 轮询直到 tasks 出现 → 可选 oneteam_tasks 调整 → oneteam_control {action:"start"} → 轮询 oneteam_status / oneteam_project get。',
   'analyze、plan、probe 是长耗时操作：工具会先返回“已受理 + 操作 id”，不要重复提交；之后用 oneteam_status 的“后台操作”或 oneteam_project get 查看结果。',
   '省略 projectId 时作用于当前激活项目。角色 id 固定：pm/codex/codebuddy/doubao/dsh。工单 assignee 可为 auto 或已启用的非产品经理成员。',
   '数据由正在运行的 DeepSeek Harness 中的 dsh-oneteam 插件持有；若报 BRIDGE_* 错误，提示用户先启动 DSH 并打开左侧 OneTeam 面板。',

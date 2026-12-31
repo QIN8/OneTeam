@@ -586,9 +586,18 @@ export class OneTeamManager {
   async createProject(input = {}) {
     const fields = this._parseProjectFields(input, true)
     const cwd = await this._resolveCwd(input.cwd)
+    const project = this._makeProject(fields, cwd)
+    this._event(project, 'system', '项目已创建', '等待产品经理对接客户需求并产出 PRD。', 'info')
+    this.state.projects.unshift(project)
+    this.state.activeProjectId = project.id
+    await this._save()
+    return { project: clone(project) }
+  }
+
+  _makeProject(fields, cwd) {
     const now = nowIso()
     const id = newId('prj')
-    const project = {
+    return {
       id,
       name: fields.name,
       goal: fields.goal,
@@ -611,9 +620,55 @@ export class OneTeamManager {
       createdAt: now,
       updatedAt: now,
     }
-    this._event(project, 'system', '项目已创建', '等待产品经理对接客户需求并产出 PRD。', 'info')
+  }
+
+  async _resolveExistingCwd(raw) {
+    let cwd = String(raw ?? '').trim()
+    if (!cwd) throw bad('INVALID_CWD', '请选择已有的项目文件夹')
+    if (cwd === '~') cwd = os.homedir()
+    else if (/^~[\\/]/.test(cwd)) cwd = path.join(os.homedir(), cwd.slice(2))
+    if (!path.isAbsolute(cwd)) throw bad('INVALID_CWD', '请填写项目文件夹的绝对路径，例如 C:\\Users\\你\\Projects\\my-app')
+    cwd = path.resolve(cwd)
+    let st
+    try {
+      st = await fs.stat(cwd)
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) throw bad('FOLDER_NOT_FOUND', '找不到这个项目文件夹：' + cwd + '。请检查路径，或重新选择文件夹。')
+      throw bad('INVALID_CWD', '无法读取这个文件夹：' + cwd + '：' + (err?.message || String(err)))
+    }
+    if (!st.isDirectory()) throw bad('INVALID_CWD', '这不是文件夹：' + cwd)
+    let entries
+    try { entries = await fs.readdir(cwd) } catch (err) { throw bad('INVALID_CWD', '没有权限读取这个文件夹：' + cwd) }
+    if (!entries.length) throw bad('EMPTY_PROJECT_DIR', '这个文件夹是空的，不像已有的项目。请选择包含项目文件的文件夹，或使用「新建项目」从零开始。')
+    return cwd
+  }
+
+  async _sameExistingDir(a, b) {
+    let aa = String(a || '')
+    let bb = String(b || '')
+    try { aa = await fs.realpath(aa) } catch { aa = path.resolve(aa) }
+    try { bb = await fs.realpath(bb) } catch { bb = path.resolve(bb) }
+    return process.platform === 'win32' ? aa.toLowerCase() === bb.toLowerCase() : aa === bb
+  }
+
+  async importProject(input = {}) {
+    const raw = isPlainObject(input) ? input : {}
+    const cwd = await this._resolveExistingCwd(raw.cwd)
+    const goal = String(raw.goal ?? '').trim().slice(0, 12000)
+    if (!goal) throw bad('INVALID_GOAL', '请描述这次想在已有项目中完成的需求，产品经理会据此整理 PRD')
+    for (const existing of this.state.projects) {
+      if (existing.cwd && await this._sameExistingDir(existing.cwd, cwd)) {
+        throw bad('FOLDER_ALREADY_LINKED', '这个文件夹已经关联项目「' + existing.name + '」。请直接在下拉框打开它；如需追加或调整需求，请在项目内提交需求反馈。')
+      }
+    }
+    const name = String(raw.name ?? '').trim().slice(0, 80) || path.basename(cwd).trim() || '已有项目'
+    const fields = this._parseProjectFields({ ...raw, name, goal }, true)
+    const project = this._makeProject(fields, cwd)
+    project.imported = true
+    project.importedAt = nowIso()
+    this._event(project, 'system', '已导入已有项目', '直接使用已有文件夹：' + cwd + '。OneTeam 不会复制或移动原有文件；产品经理将基于你的需求描述整理 PRD。', 'info')
     this.state.projects.unshift(project)
-    this.state.activeProjectId = id
+    this.state.activeProjectId = project.id
     await this._save()
     return { project: clone(project) }
   }

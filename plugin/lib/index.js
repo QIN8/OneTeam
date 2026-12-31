@@ -4,6 +4,7 @@ import path from 'node:path'
 import { OneTeamStore } from './store.js'
 import { ProviderHub } from './providers.js'
 import { OneTeamManager, ManagerError } from './manager.js'
+import { pickProjectFolder } from './folder-picker.js'
 import { dataDir, homeDir, isPlainObject, nowIso } from './util.js'
 
 export const name = 'dsh-oneteam'
@@ -76,6 +77,10 @@ async function dispatch(mgr, input) {
       return await mgr.probeAgent(p.agentId)
     case 'createProject':
       return await mgr.createProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
+    case 'pickProjectFolder':
+      return await pickProjectFolder(p.initialDir || p.cwd || '')
+    case 'importProject':
+      return await mgr.importProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
     case 'updateProject':
       return await mgr.updateProject(p.projectId, p.patch || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
     case 'deleteProject':

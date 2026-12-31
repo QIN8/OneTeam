@@ -72,6 +72,15 @@ async function handleBridge(body) {
       state.activeProjectId = id
       return { ok: true, state: structuredClone(state), project: structuredClone(p) }
     }
+    case 'importProject': {
+      if (!f.cwd || !path.isAbsolute(f.cwd)) return fail('INVALID_CWD', '需要一个已存在文件夹的绝对路径')
+      if (state.projects.some((p) => p.cwd === f.cwd)) return fail('FOLDER_ALREADY_LINKED', '该文件夹已经关联项目')
+      const id = 'prj_' + (state.projects.length + 1)
+      const p = { id, name: f.name || path.basename(f.cwd), goal: f.goal, ...PROJECT_DEFAULTS(), ...f, imported: true, importedAt: now(), createdAt: now(), updatedAt: now() }
+      state.projects.push(p)
+      state.activeProjectId = id
+      return { ok: true, state: structuredClone(state), project: structuredClone(p) }
+    }
     case 'updateProject': {
       const p = project(f.projectId)
       if (!p) return fail('PROJECT_NOT_FOUND', '项目不存在：' + f.projectId)
@@ -477,6 +486,25 @@ try {
     assert.equal(state.projects.length, 1)
     r = await c.call('oneteam_project', { action: 'activate', projectId: 'prj_1' })
     has(r, '切换为 prj_1')
+  })
+
+  await step('oneteam_project import: existing folder + goal -> imported active project', async () => {
+    const r = await c.call('oneteam_project', { action: 'import', cwd: 'C:\\tmp\\existing-shop', goal: '给已有商城加优惠券功能' })
+    assert.equal(r.isError, false)
+    has(r, '已导入已有项目 prj_2'); has(r, 'existing-shop'); has(r, '不复制文件'); has(r, 'oneteam_requirements {action:"analyze"')
+    const importedReq = requests.filter((q) => q.body?.action === 'importProject').at(-1)
+    assert.ok(importedReq)
+    assert.deepEqual(importedReq.body, { action: 'importProject', cwd: 'C:\\tmp\\existing-shop', goal: '给已有商城加优惠券功能' })
+    assert.equal(state.activeProjectId, 'prj_2')
+    assert.equal(state.projects.find((p) => p.id === 'prj_2').imported, true)
+    await step('project import: missing cwd -> CWD_REQUIRED', async () => { hasErr(await c.call('oneteam_project', { action: 'import', goal: '加功能' }), 'CWD_REQUIRED') })
+    await step('project import: blank goal -> GOAL_REQUIRED', async () => { hasErr(await c.call('oneteam_project', { action: 'import', cwd: 'C:\\tmp\\existing-shop', goal: '  ' }), 'GOAL_REQUIRED') })
+    await step('project import: duplicate folder -> FOLDER_ALREADY_LINKED', async () => {
+      const e = await c.call('oneteam_project', { action: 'import', cwd: 'C:\\tmp\\existing-shop', goal: '再做一次' })
+      hasErr(e, 'FOLDER_ALREADY_LINKED'); has(e, '已经关联项目')
+    })
+    const list = await c.call('oneteam_project', { action: 'list' })
+    has(list, 'prj_2 · existing-shop'); has(list, '⭐当前激活')
   })
 
   await step('oneteam_agents probe: inline completion when fast', async () => {

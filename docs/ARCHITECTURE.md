@@ -1,6 +1,6 @@
 # OneTeam 架构说明
 
-> 面向二次开发者。本文描述 `dsh-oneteam@0.3.0` 的实际实现；命令、使用教程见根 [README](../README.md)。
+> 面向二次开发者。本文描述 `dsh-oneteam@0.4.0` 的实际实现；命令、使用教程见根 [README](../README.md)。
 
 ## 1. 设计目标
 
@@ -23,6 +23,7 @@ OneTeam 要在 DeepSeek Harness（DSH）里完成一个真实的小型软件交�
 | `plugin/cordis.patch.yml` | DSH 配置树补丁：`insert` 一个 id 为 `dsh-oneteam`、`config: {}` 的插件块 |
 | `plugin/lib/index.js` | DSH 宿主入口 `apply(ctx, config)`；路由注册、桥 token 校验 + 宿主准入交接、`bridge.json` 生命周期、`dispatch(mgr, input)` 动作分发 |
 | `plugin/lib/client.js` | 浏览器端 React UI（DSH module-loader bundle），不依赖独立构建；全局 store + 轮询；注册各 UI 插槽；团队身份卡片与模型自选弹层 |
+| `plugin/lib/folder-picker.js` | 系统原生文件夹选择框（Windows 用 PowerShell STA + WinForms `FolderBrowserDialog`，macOS 用 `osascript choose folder`），返回 `{ path, canceled }`；无 GUI 时提示用户粘贴绝对路径 |
 | `plugin/lib/manager.js` | `OneTeamManager`：需求门禁、规划、任务调度、验收 / 返工、终验、报告、预算、事件、快照；成员模型写入校验与模型目录代理 |
 | `plugin/lib/providers.js` | `ProviderHub`：各成员可用性探测与阶段执行；DSH 原生子 Agent、Codex / CodeBuddy / 豆包 CLI 适配；实时模型目录发现与缓存 |
 | `plugin/lib/store.js` | `OneTeamStore`：状态加载归一化 / 迁移；串行化原子保存 |
@@ -168,6 +169,8 @@ runtime: {
 ### 6.1 需求阶段
 
 - 新建项目：`status: 'draft'`，字段含 `name, goal, customer, cwd, budgetUsd, maxParallel, maxRework, taskMaxTurns, reviewTimeoutSec`。
+- **已有项目导入（v0.4.0）**：`importProject(input)` 是独立于「新建空白项目」的入口。`_resolveExistingCwd()` 要求 `cwd` 为非空绝对路径且 `fs.stat` 为目录、`readdir` 非空；不满足分别抛 `INVALID_CWD` / `FOLDER_NOT_FOUND` / `EMPTY_PROJECT_DIR`，且**从不创建目录**。`goal` 必须非空（trim 后 ≤12000 字，`INVALID_GOAL`）；`name` 可省略，默认 `path.basename(cwd)`（Unicode 保留）。`_sameExistingDir(a,b)` 用 `realpath`（失败回落 `path.resolve`），Windows 下忽略大小写；同一目录已关联任何项目时抛 `FOLDER_ALREADY_LINKED`。成功后复用 `_makeProject` 创建默认值相同的 `draft` 项目并设置 `imported: true`、`importedAt`，加入项目列表、设为当前激活项目、写「已导入已有项目」事件并保存。`snapshot()` 保留这些字段；`importProject` 本身不调用模型。UI 成功后紧接着自动调用 `analyzeRequirements`；MCP 的 `oneteam_project import` 只负责导入并返回下一步提示，agent 再调用 `oneteam_requirements analyze`。
+- **不覆盖已有文档**：需求落盘 `_writeRequirementFiles()` 写 `cwd/docs/oneteam-prd.md`；若文件已存在、内容不同且不含 OneTeam 标记 `<!-- oneteam:prd -->`，则改写 `cwd/docs/oneteam-prd-<projectId>.md`（仍返回 `requirements.workspacePath`）。OneTeam 自己的历史 PRD 仍可原位更新。
 - `analyzeRequirements`：由产品经理（`agentId='pm'`，`provider='dsh'`）在独立子会话分析需求并输出结构化 PRD；无 feedback 是初版，有 feedback 生成新版本；状态 / 运行记录如 `requirements.status`、`version`、`feedback`、`markdown`、`docPath`、`workspacePath`。
 - `confirmRequirements`：校验版本，记录确认人与版本。
 - 门禁在 `planProject`、`startProject`、`addTask` 等入口检查；任何需求变更（项目 goal 修改 / PRD 新版本）会把 PRD 标为 `stale`，必须重新确认。
@@ -264,7 +267,8 @@ runtime: {
 
 - `oneteam_status`
 - `oneteam_agents`（`list|models|update|probe|reset`；`update` 额外接受 `model`、`llmProvider`；`models` 返回目录，`probe` 真实调用模型）
-- `oneteam_project`（`list|get|create|update|delete|activate|report`）
+- `oneteam_project`（`list|get|create|import|update|delete|activate|report`）
+- `oneteam_project import` 入参：`cwd`（已存在文件夹绝对路径）、`goal`（这次需求），可选 `name`；缺 `cwd` → `CWD_REQUIRED`，缺 `goal` → `GOAL_REQUIRED`；成功文案带「不复制文件」和下一步 `oneteam_requirements analyze` 提示。`create` 仍用于从零新建项目。
 - `oneteam_requirements`（`analyze|confirm|cancel`）
 - `oneteam_plan`
 - `oneteam_tasks`（`list|add|update|delete|retry`）

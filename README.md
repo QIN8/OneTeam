@@ -6,7 +6,7 @@
 
 产品经理写 PRD · 总监拆单与验收 · 多 Agent 按能力接单 · 全程可观测
 
-[![Version](https://img.shields.io/badge/version-0.3.0-2dd4bf)](plugin/package.json)
+[![Version](https://img.shields.io/badge/version-0.4.0-2dd4bf)](plugin/package.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
 
@@ -20,7 +20,7 @@ OneTeam 是一个开源的 **DeepSeek Harness（DSH）多 Agent 协作插件**�
 
 > 需求 → 产品经理写 PRD → 客户确认 → 总监拆解工单 → 各 Agent 按能力执行 → 独立验收 → 返工 / 重试 → 总监终验 → 项目报告
 
-当前版本 **v0.3.0**。主要面向 **Windows 10/11 + DeepSeek Harness Desktop**，使用 **MIT** 许可证开放全部源码。
+当前版本 **v0.4.0**。主要面向 **Windows 10/11 + DeepSeek Harness Desktop**，使用 **MIT** 许可证开放全部源码。
 
 同一套指挥台通过内置的 **MCP Server** 暴露给 **CodeBuddy** 和 **WorkBuddy** —— 你可以在这些工具的对话里直接查询团队、创建项目、推进 OneTeam 的流程。
 
@@ -29,6 +29,7 @@ OneTeam 是一个开源的 **DeepSeek Harness（DSH）多 Agent 协作插件**�
 | 能力 | 说明 |
 |---|---|
 | 产品经理 · 需求对接 | 独立的产品经理角色（默认由 DSH 原生子 Agent 承担）把原始需求整理成结构化 PRD（Markdown）。可以查看渲染版、提交反馈生成新版本、确认后交给总监。未确认 / 已过期 / 正在分析的 PRD 不能开工。 |
+| 已有项目直接导入 | 不用再从空白项目表单开始：在「项目工单 → 导入已有项目」选一个硬盘上已有的项目文件夹，写一句“要在这个项目里做什么”，OneTeam 就以文件夹名关联它并直接启动 PRD 需求分析。**不复制、不搬移原文件夹，也不覆盖已有源码或文档**；同一个文件夹不会重复接入。 |
 | 多角色团队 | 默认内置 5 个成员：DeepSeek 产品经理、Codex（第一总监）、DeepSeek Harness（备用总监 + 后端算法主力）、CodeBuddy（前端全栈）、豆包（视觉与文档）。名称、头衔、部门、专长、工作准则都可以在「团队身份」里修改并持久化。 |
 | 每个 Agent 模型自选 | 每个成员独立选择模型：团队身份卡片显示当前模型，点「编辑身份 / 模型」从该引擎实际报告的模型目录里选择并保存；也支持恢复自动、连通测试与 MCP 远程修改。第一总监 Codex 默认使用 **gpt-6.3-astra**。 |
 | 双总监池 | 第一总监优先负责拆解、逐单验收、终验；它离线、超时、验收失败或冷却时，备用总监自动接管。发生切换会记录事件，不会静默失败。 |
@@ -231,6 +232,22 @@ $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\ds
 
 > ⚠️ 工作目录中的所有文件都可能被 Agent 读取或修改。请只把有权限、可回滚的目录交给它；建议先 `git init` / 做一次提交。
 
+### 3.1 已有项目：选文件夹、说需求，不用重新创建（v0.4.0）
+
+如果代码 / 文档项目已经在硬盘里，不需要再填项目名、客户、工作目录等初始化表单：
+
+![导入已有项目：选文件夹，说需求](assets/oneteam-import.png)
+
+1. 打开 **项目工单 → 导入已有项目**（空列表页和工具栏都有入口）。
+2. 点 **选择文件夹…**，在系统文件夹选择框里选中已有项目；没有桌面环境或脚本调用时，也可以直接把绝对路径粘贴到输入框。文件夹名会自动作为项目名，需要的话可以改。
+3. 在 **「这次想在这个项目里做什么？」** 写清需求，点 **导入并生成 PRD**。
+4. OneTeam 会直接关联原文件夹（不复制、不移动、不改已有文件），并自动让产品经理为这次需求生成 PRD。PRD 完成后照常确认 → 总监拆解 → 执行验收。
+
+- 空文件夹、不存在的路径和非绝对路径会被拒绝；同一个文件夹（含 `..`、尾斜杠、Windows 大小写变体）不能重复接入。
+- 原目录中只有 Agent 后续任务自己写入的产物会改变；PRD 若遇到已有的 `docs/oneteam-prd.md` 且不是 OneTeam 生成的文件，会另存为 `docs/oneteam-prd-<projectId>.md`，不覆盖你的原文件。
+- 导入记录带 `imported: true` / `importedAt`，默认执行参数仍可在项目设置里修改。导入本身不调用模型、不消耗 Token；点「导入并生成 PRD」后才会触发生成 PRD 的产品经理调用。
+- 在 CodeBuddy / WorkBuddy 里也能一步导入：`oneteam_project {action:"import", cwd:"D:\\code\\my-app", goal:"给已有项目加订单导出"}`，再调 `oneteam_requirements {action:"analyze", projectId:"<返回的 id>"}`。
+
 ### 4. 产品经理写 PRD → 你确认
 
 1. 点 **开始需求分析**（或类似「让产品经理分析需求」按钮）。等它跑完；开始只是受理，进度看事件流或状态。
@@ -293,7 +310,7 @@ DSH 宿主中的 OneTeam HTTP 桥 ◀── HTTP POST /dsh-oneteam/api
 |---|---|
 | `oneteam_status` | 总览：连接状态、团队负载 / 花费、项目进度，以及本 MCP 会话的后台长操作 |
 | `oneteam_agents` | `list` / `models`（查某个成员所在引擎的真实模型目录）/ `update`（name、title、department、expertise、persona、enabled、isDirector、**model、llmProvider**）/ `probe`（长耗时）/ `reset` |
-| `oneteam_project` | `list` / `get`（`detail:"full"` 带 PRD、交付物、验收与报告正文）/ `create` / `update` / `delete` / `activate` / `report` |
+| `oneteam_project` | `list` / `get`（`detail:"full"` 带 PRD、交付物、验收与报告正文）/ `create` / **`import`（`cwd` 已有文件夹 + `goal` 需求）** / `update` / `delete` / `activate` / `report` |
 | `oneteam_requirements` | `analyze`（长耗时，可带 `feedback` 出新版本）/ `confirm`（可带 `version` 校验）/ `cancel` |
 | `oneteam_plan` | 让总监基于已确认的 PRD 拆解计划与工单（长耗时） |
 | `oneteam_tasks` | `list` / `add` / `update` / `delete` / `retry` |
@@ -303,7 +320,7 @@ DSH 宿主中的 OneTeam HTTP 桥 ◀── HTTP POST /dsh-oneteam/api
 
 - 省略 `projectId` 时作用于当前激活项目。
 - `analyze`、`plan`、`probe` 是长耗时操作：工具会先返回「已受理 + 操作 id」，**不要重复提交**；随后用 `oneteam_status` 或 `oneteam_project {action:"get"}` 轮询结果。
-- 典型流程：`oneteam_status` → `oneteam_project {action:"create"}` → `oneteam_requirements {action:"analyze"}` → 轮询 → `confirm` → `oneteam_plan` → 轮询 → `oneteam_control {action:"start"}` → 持续轮询 → `oneteam_project {action:"report"}`。
+- 典型流程：`oneteam_status` → `oneteam_project {action:"create"}`（新建）**或 `{action:"import", cwd, goal}`（已有文件夹直接接入）** → `oneteam_requirements {action:"analyze"}` → 轮询 → `confirm` → `oneteam_plan` → 轮询 → `oneteam_control {action:"start"}` → 持续轮询 → `oneteam_project {action:"report"}`。
 - 模型管理：`oneteam_agents {action:"models", agentId:"codex"}` 查看目录 → `oneteam_agents {action:"update", agentId:"codex", model:"gpt-6.3-astra"}` 保存 → 可再 `oneteam_agents {action:"probe", agentId:"codex"}` 验证。DSH 成员必须同时给 `llmProvider`（如 `{action:"update", agentId:"dsh", model:"deepseek-v4-pro", llmProvider:"deepseek-account"}`）；`model:""` 恢复自动。`models` 只是读目录，`probe` 是唯一会实际调用模型并消耗 Token 的动作。
 - 在 WorkBuddy 里第一次使用前，请确认它信任了 `oneteam` 这个 MCP 条目（设置页刷新 / 点信任，或重跑安装脚本）。
 
@@ -351,7 +368,7 @@ CodeBuddy CLI / WorkBuddy
 - `lib/index.js` 导出 `dispatch(mgr, input)`，按 `action` 分发（节选）：
 
   - 状态 / 团队：`state`、`ping`、`saveAgent`、`resetAgents`、`probeAgent`、`listAgentModels`
-  - 项目：`createProject`、`updateProject`、`deleteProject`、`setActiveProject`
+  - 项目：`createProject`、`importProject`、`pickProjectFolder`、`updateProject`、`deleteProject`、`setActiveProject`
   - 需求：`analyzeRequirements`、`cancelRequirements`、`confirmRequirements`
   - 执行：`planProject`、`addTask`、`updateTask`、`deleteTask`、`startProject`、`pauseProject`、`resumeProject`、`cancelProject`、`retryTask`、`finalReviewProject`、`getReport`
 
@@ -380,7 +397,8 @@ CodeBuddy CLI / WorkBuddy
 - `lib/util.js`：`homeDir()` 取 `DSH_HOME || USERPROFILE || os.homedir()`，`dataDir()` 为 `<homeDir>/.dsh/oneteam`。默认即 `%USERPROFILE%\.dsh\oneteam\`。
 - `OneTeamStore`（`lib/store.js`）：加载时归一化 / 迁移旧版本字段；保存走串行队列与原子写入（临时文件 + 替换），避免轮询、任务回写并发导致状态写坏。
 - `state.json` 保存团队身份、项目、工单、事件、运行摘要、当前激活项目等；`snapshot()` 为每个 Agent 附加运行时字段：`available / availabilityDetail / status (offline|working|idle) / currentTasks / runs / completedRuns / completedTasks / costUsd / knownCostRuns / unknownCostRuns / inputTokens / outputTokens / cacheReadTokens / coolingDown / cooldownUntil / lastFailure`。每个 Agent 持久化 `model`（模型 id，空字符串为「自动」），DSH 成员另有 `llmProvider`；旧版 `state.json` 没有模型字段时，加载迁移用 `constants.js` 的默认成员补齐（`codex` 为 `gpt-6.3-astra`，其余为自动），不会因为升级把已知能用的模型改坏。
-- 每个项目在 `projects/<projectId>/` 下有 `requirements.md`（PRD Markdown）、`report.md`（终验报告）和 `runs/<runId>.json`（完整运行记录、输出原文与 usage）。PRD 也会写到工作目录的 `docs/oneteam-prd.md`。
+- 每个项目在 `projects/<projectId>/` 下有 `requirements.md`（PRD Markdown）、`report.md`（终验报告）和 `runs/<runId>.json`（完整运行记录、输出原文与 usage）。PRD 也会写到工作目录的 `docs/oneteam-prd.md`；若该位置已有非 OneTeam 文件，则改写 `docs/oneteam-prd-<projectId>.md` 以免覆盖。
+- **已有项目导入（v0.4.0）**：`importProject({ cwd, goal, name? })` 只接受已存在的绝对目录，要求目录非空且 `goal` 非空；不调用 `mkdir`、不复制、不移动文件。校验后以 `path.basename(cwd)`（或传入的 `name`）为项目名创建 `draft` 项目记录，标记 `imported: true`、`importedAt`，并检查同一真实路径是否已关联项目（Windows 下大小写不敏感）。`pickProjectFolder` 在 Windows 通过 PowerShell `-STA` 的 WinForms `FolderBrowserDialog` 取目录，也提供手动输入绝对路径的兜底。
 - 每轮运行记录包含 `kind`（`requirements` / `plan` / `work` / `review` / `final_review` / `probe`）、`agentId`、起止时间、状态、错误、usage、输出预览 / 完整输出。未知花费保留 `costKnown: false`。
 
 ### 4. 生命周期与状态机
@@ -482,9 +500,10 @@ OneTeam/
 │  └─ ARCHITECTURE.md           # 更详细的模块与流程说明
 ├─ assets/
 │  ├─ oneteam-dashboard.png     # README 展示的监管总览截图
-│  └─ oneteam-models.png        # 每个 Agent 的模型自选弹层截图
+│  ├─ oneteam-models.png        # 每个 Agent 的模型自选弹层截图
+│  └─ oneteam-import.png        # 已有项目导入弹层截图（v0.4.0）
 ├─ .gitignore
-└─ plugin/                      # npm 包 dsh-oneteam@0.3.0
+└─ plugin/                      # npm 包 dsh-oneteam@0.4.0
    ├─ package.json              # DSH bundle / client 声明、脚本、exports
    ├─ cordis.patch.yml          # 把 dsh-oneteam 插入 DSH 配置树
    ├─ README.md                 # 插件包说明
@@ -492,6 +511,7 @@ OneTeam/
    │  ├─ index.js               # DSH 插件入口：路由、鉴权、bridge.json、dispatch
    │  ├─ client.js              # 浏览器端：DSH 模块加载器 bundle + React UI
    │  ├─ manager.js             # OneTeamManager：需求门禁、规划、调度、验收、终验
+   │  ├─ folder-picker.js        # 系统原生文件夹选择框（Windows WinForms / macOS osascript）
    │  ├─ providers.js           # ProviderHub：四类引擎 + 实时模型目录发现、缓存、探测
    │  ├─ store.js               # OneTeamStore：加载迁移、串行原子保存
    │  ├─ constants.js           # 默认成员、状态标签、常量
@@ -509,6 +529,7 @@ OneTeam/
       ├─ models-live.mjs        # 真实 DSH 桥上的只读模型目录校验（--probe 可选）
       ├─ requirements.mjs       # 需求 / PRD 流程测试
       ├─ director.mjs           # 双总监 / 调度 / 验收流程测试
+      ├─ import-folder.mjs      # 已有项目导入 / 重复校验 / 中文目录 / 不覆盖原文件 / PRD 分析测试
       ├─ mcp-smoke.mjs          # MCP 协议与工具烟测
       ├─ mcp-install.mjs        # MCP 安装器测试（合并、幂等、信任）
       └─ bridge-smoke.mjs       # 需要运行中的 DSH 的桥冒烟测试
@@ -550,7 +571,7 @@ OneTeam/
 ```powershell
 cd plugin
 
-# 单元测试 + 模型目录测试 + 需求流程 + 双总监流程 + MCP 烟测 + 安装器测试
+# 单元测试 + 模型目录测试 + 需求流程 + 双总监流程 + 已有项目导入 + MCP 烟测 + 安装器测试
 npm test
 
 # 可选：在 DSH 正在运行且 dsh-oneteam 已加载时，测真实 HTTP 桥
@@ -566,6 +587,7 @@ node --check lib/index.js
 node --check lib/client.js
 node --check lib/manager.js
 node --check lib/providers.js
+node --check lib/folder-picker.js
 node --check mcp/server.mjs
 node --check mcp/install.mjs
 
@@ -573,7 +595,7 @@ node --check mcp/install.mjs
 node mcp/install.mjs --dry-run
 ```
 
-测试使用 Node 内置 `node:test` 与手写断言，不依赖网络或外部 npm 包；`bridge-smoke` 与 `models-live` 需要真实运行中的 DSH（`models-live` 默认不调用模型，只有加 `--probe` 才消耗 Token）。`test/models.mjs` 用假的 ProviderHub / 子进程覆盖模型默认值、旧状态迁移、目录解析、缓存、校验、更新与探针；`test/requirements.mjs`、`test/director.mjs`、`test/mcp-smoke.mjs`、`test/mcp-install.mjs` 分别覆盖 PRD 门禁、总监切换 / 返工 / 终验、MCP 协议、配置合并与 WorkBuddy 信任计算。
+测试使用 Node 内置 `node:test` 与手写断言，不依赖网络或外部 npm 包；`bridge-smoke` 与 `models-live` 需要真实运行中的 DSH（`models-live` 默认不调用模型，只有加 `--probe` 才消耗 Token）。`test/models.mjs` 用假的 ProviderHub / 子进程覆盖模型默认值、旧状态迁移、目录解析、缓存、校验、更新与探针；`test/import-folder.mjs` 覆盖已有目录导入、重复路径 / 空目录 / 非法目标拒绝、中文目录名、已有文件不被修改以及导入后 PRD 分析落盘；`test/requirements.mjs`、`test/director.mjs`、`test/mcp-smoke.mjs`、`test/mcp-install.mjs` 分别覆盖 PRD 门禁、总监切换 / 返工 / 终验、MCP 协议、配置合并与 WorkBuddy 信任计算。
 
 欢迎提 Issue 和 PR：
 
