@@ -1,0 +1,33 @@
+# Dependencies and build output
+node_modules/
+coverage/
+dist/
+
+# Logs and caches
+*.log
+npm-debug.log*
+.cache/
+.playwright-mcp/
+
+# Local environment and credentials
+.env
+.env.*
+config/
+bridge.json
+
+# Local test homes / probes / backups (never publish these)
+.testhome*/
+.probe/
+.testhome*
+.backup/
+.dsh-ref/
+
+# Internal notes and captured evidence (kept locally, not in the public repo)
+/docs/*
+!/docs/ARCHITECTURE.md
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,59 @@
+{
+  "name": "dsh-oneteam",
+  "version": "0.2.0",
+  "description": "OneTeam — run a tiny AI software company inside DeepSeek Harness: editable agent roles, automatic routing, manager review and cost observability. Also exposes the control plane as an MCP server for CodeBuddy and WorkBuddy.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "mcp",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "mcp:install": "node mcp/install.mjs",
+    "mcp:uninstall": "node mcp/install.mjs --uninstall",
+    "test": "node --test test/unit.mjs && node test/requirements.mjs && node test/director.mjs && node test/mcp-smoke.mjs && node test/mcp-install.mjs",
+    "test:live": "node test/bridge-smoke.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QIN8/OneTeam.git"
+  },
+  "homepage": "https://github.com/QIN8/OneTeam#readme",
+  "bugs": {
+    "url": "https://github.com/QIN8/OneTeam/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "oneteam",
+    "multi-agent",
+    "orchestration",
+    "mcp",
+    "codebuddy",
+    "workbuddy"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
