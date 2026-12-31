@@ -1,6 +1,6 @@
 # OneTeam 架构说明
 
-> 面向二次开发者。本文描述 `dsh-oneteam@0.4.0` 的实际实现；命令、使用教程见根 [README](../README.md)。
+> 面向二次开发者。本文描述 `dsh-oneteam@0.5.0` 的实际实现；命令、使用教程见根 [README](../README.md)。
 
 ## 1. 设计目标
 
@@ -168,7 +168,7 @@ runtime: {
 
 ### 6.1 需求阶段
 
-- 新建项目：`status: 'draft'`，字段含 `name, goal, customer, cwd, budgetUsd, maxParallel, maxRework, taskMaxTurns, reviewTimeoutSec`。
+- 新建项目：`status: 'draft'`，字段含 `name, goal, customer, cwd, budgetUsd, maxParallel, maxRework, taskMaxTurns, reviewTimeoutSec, autoRun`。`autoRun` 缺省为 `true`（v0.5.0 起全自动交付是默认；显式 `autoRun:false` 回到逐阶段手动模式），旧状态在 `store.js` 加载时补为 `true`。
 - **已有项目导入（v0.4.0）**：`importProject(input)` 是独立于「新建空白项目」的入口。`_resolveExistingCwd()` 要求 `cwd` 为非空绝对路径且 `fs.stat` 为目录、`readdir` 非空；不满足分别抛 `INVALID_CWD` / `FOLDER_NOT_FOUND` / `EMPTY_PROJECT_DIR`，且**从不创建目录**。`goal` 必须非空（trim 后 ≤12000 字，`INVALID_GOAL`）；`name` 可省略，默认 `path.basename(cwd)`（Unicode 保留）。`_sameExistingDir(a,b)` 用 `realpath`（失败回落 `path.resolve`），Windows 下忽略大小写；同一目录已关联任何项目时抛 `FOLDER_ALREADY_LINKED`。成功后复用 `_makeProject` 创建默认值相同的 `draft` 项目并设置 `imported: true`、`importedAt`，加入项目列表、设为当前激活项目、写「已导入已有项目」事件并保存。`snapshot()` 保留这些字段；`importProject` 本身不调用模型。UI 成功后紧接着自动调用 `analyzeRequirements`；MCP 的 `oneteam_project import` 只负责导入并返回下一步提示，agent 再调用 `oneteam_requirements analyze`。
 - **不覆盖已有文档**：需求落盘 `_writeRequirementFiles()` 写 `cwd/docs/oneteam-prd.md`；若文件已存在、内容不同且不含 OneTeam 标记 `<!-- oneteam:prd -->`，则改写 `cwd/docs/oneteam-prd-<projectId>.md`（仍返回 `requirements.workspacePath`）。OneTeam 自己的历史 PRD 仍可原位更新。
 - `analyzeRequirements`：由产品经理（`agentId='pm'`，`provider='dsh'`）在独立子会话分析需求并输出结构化 PRD；无 feedback 是初版，有 feedback 生成新版本；状态 / 运行记录如 `requirements.status`、`version`、`feedback`、`markdown`、`docPath`、`workspacePath`。
@@ -200,6 +200,17 @@ runtime: {
 - `_budgetReached(project)`：当 `budgetUsd` 为正且聚合的**已知** `costUsd >= budgetUsd` 时为真。
 - 到达上限：项目自动暂停并写「预算已用尽」事件，等待人工调高预算或终止；未上报费用不计入，不能把它当硬财务上限。
 - 暂停 / 恢复 / 取消状态变更都会写事件。
+
+### 6.6 全自动交付（v0.5.0）
+
+目标：用户只需选择已有项目文件夹（或新建项目）并描述需求，后续无需逐阶段点击。流程为：产品经理分析 → 自动确认 PRD（仍校验版本且记录 `auto:true` 的确认来源）→ 总监拆解 → 自动开始派单 → 逐单执行与独立验收 → 返工 / 重试 → 全部通过后自动终验 → `completed` + 报告归档。
+
+- **状态字段**：每个项目持久化 `autoRun`（默认 `true`；仅显式 `false` 进入手动模式）。`snapshot().projects[]` 带 `autoRun` 与 `runtime.autoRunning`（当前自动推进中）供 UI 展示「全自动交付推进中」。
+- **推进器**：`_kickAuto(projectId)` 用 `_autoQueued` / `_autoRunning` 去重，经 `queueMicrotask` 链到 `_autoAdvance(projectId)`；后者最多循环 8 步，在项目仍为 `draft` 且 `autoRun !== false` 时依次：① 需求未完成则等待（模型失败不空转，仅宿主重启中断的 `interruptedRequirementIds` 自动重试一次）；② 需求 done 但未确认则调用 `confirmRequirements(projectId, {version, auto:true})`；③ 无工单且计划未失败则调用 `planProject`；④ 已有工单则 `startProject`，之后调度器接管。任何一步进行中或抛错都会停下等待，不重复提交。
+- **钩子**：`updateProject`（draft 收尾）、`analyzeRequirements` 成功、`confirmRequirements` 成功、`planProject` 成功四处调用 `_kickAuto`；`startProject` 后由 `_schedule` / `_maybeFinalize` / `_runFinalReview` 自动继续到终验。`retryTask` 会把项目置回 `running` 并 `_schedule`，全部工单通过后自动终验。
+- **失败停止点**：PRD 分析失败/取消、计划失败、模型不可用或超时/输出非法/429、预算用尽（项目 `paused`）、返工/轮次/超时上限、终验不通过或异常都会停在 `paused` / `needs_attention`（并保留事件、错误与报告），不会无限重试；人工修正后，草稿阶段计划失败显示「重试自动拆解」，全部工单已通过但终验失败显示「重试自动终验」，失败工单卡片可重试，预算用尽可提高预算后点「继续执行」。手动模式（项目设置关闭 `autoRun`）保留原来的逐阶段确认按钮与门禁。
+- **宿主重启恢复**：`store.js._reconcileStale()` 对上次未收尾的自动项目记录中断向量：`running/finalizing` 自动项目置 `paused` 并记入 `interruptedAutoIds`；`planning` 记入 `interruptedPlanIds`；`requirements` 分析中记入 `interruptedRequirementIds`；中断的任务分别恢复为待执行（不丢已通过结果与历史）。插件加载完成后 `index.js` 调用 `manager.resumeAutoPilot()`：`interruptedAutoIds && paused` 的自动项目恢复为 `running` 并 `_schedule`；`draft` 的自动项目全部 `_kickAuto`（旧项目缺 `autoRun` 也视为自动）；显式 `paused`（非中断）/`cancelled`/`completed`/`autoRun:false` 不唤醒。
+- **兼容性**：`createProject` / `importProject` / `updateProject` 以及 MCP 的 `oneteam_project` 接受 `autoRun`。`autoRun:false` 恢复旧版手动流程；旧状态加载时 `autoRun` 缺省为 `true`，因此已有「待派发 / 待验收 / 未终验」项目会在插件重载后自动继续。导入已有文件夹仍**不复制、不移动**原文件，只在原目录工作；`importProject` 只创建 draft 项目，UI 导入成功后立即调用 `analyzeRequirements`，MCP 调用者则按工具返回提示调用 `oneteam_requirements analyze`。
 
 ## 7. 双总监与复杂任务
 
@@ -268,7 +279,7 @@ runtime: {
 - `oneteam_status`
 - `oneteam_agents`（`list|models|update|probe|reset`；`update` 额外接受 `model`、`llmProvider`；`models` 返回目录，`probe` 真实调用模型）
 - `oneteam_project`（`list|get|create|import|update|delete|activate|report`）
-- `oneteam_project import` 入参：`cwd`（已存在文件夹绝对路径）、`goal`（这次需求），可选 `name`；缺 `cwd` → `CWD_REQUIRED`，缺 `goal` → `GOAL_REQUIRED`；成功文案带「不复制文件」和下一步 `oneteam_requirements analyze` 提示。`create` 仍用于从零新建项目。
+- `oneteam_project create|import|update` 接受 `autoRun`（默认 `true`，显式 `false` 关闭全自动交付）。`oneteam_project import` 入参：`cwd`（已存在文件夹绝对路径）、`goal`（这次需求），可选 `name`、`autoRun`；缺 `cwd` → `CWD_REQUIRED`，缺 `goal` → `GOAL_REQUIRED`；成功文案带「不复制文件」和下一步 `oneteam_requirements analyze` 提示。`create` 仍用于从零新建项目。
 - `oneteam_requirements`（`analyze|confirm|cancel`）
 - `oneteam_plan`
 - `oneteam_tasks`（`list|add|update|delete|retry`）
@@ -306,6 +317,8 @@ runtime: {
 | `test/models-live.mjs` | 需要运行中的 DSH 与已加载插件；只读校验真实 bridge 返回的目录/当前选择，不调用模型；`--probe [agentId]` 可选真实探针（消耗 Token）；`npm run test:live:models` |
 | `test/requirements.mjs` | PRD 分析、修订、确认、过期门禁与版本校验 |
 | `test/director.mjs` | 双总监选帅、冷却降级、复杂任务、自审兜底、返工 / 重试 / 终验等流程（注入 fake provider） |
+| `test/import-folder.mjs` | 已有项目文件夹导入（不复制/移动、重复目录拒绝、PRD 不覆盖原文件等） |
+| `test/autopilot.mjs` | 全自动交付：默认 `autoRun` 走完 PRD → 自动确认 → 拆解 → 执行 → 验收 → 终验；`autoRun:false` 保留手动门禁；旧 draft 项目与宿主重启中断的 running / requirements / plan 自动续跑恢复；已 `completed` 状态不被破坏 |
 | `test/mcp-smoke.mjs` | MCP JSON-RPC 初始化、tools/list、tools/call、桥 HTTP 交互（本地 fake 或真实 bridge） |
 | `test/mcp-install.mjs` | 安装 / 卸载 / 幂等 / 损坏 JSON / WorkBuddy 信任 key |
 | `test/bridge-smoke.mjs` | 需要运行中的 DSH 与已加载插件；验证 live bridge 的 ready / state |

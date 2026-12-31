@@ -1,6 +1,6 @@
 {
   "name": "dsh-oneteam",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "OneTeam — run a tiny AI software company inside DeepSeek Harness: editable agent roles, automatic routing, manager review and cost observability. Also exposes the control plane as an MCP server for CodeBuddy and WorkBuddy.",
   "type": "module",
   "main": "./lib/index.js",
@@ -18,7 +18,7 @@
   "scripts": {
     "mcp:install": "node mcp/install.mjs",
     "mcp:uninstall": "node mcp/install.mjs --uninstall",
-    "test": "node --test test/unit.mjs && node test/models.mjs && node test/requirements.mjs && node test/director.mjs && node test/import-folder.mjs && node test/mcp-smoke.mjs && node test/mcp-install.mjs",
+    "test": "node --test test/unit.mjs && node test/models.mjs && node test/requirements.mjs && node test/director.mjs && node test/import-folder.mjs && node test/autopilot.mjs && node test/mcp-smoke.mjs && node test/mcp-install.mjs",
     "test:live": "node test/bridge-smoke.mjs",
     "test:live:models": "node test/models-live.mjs"
   },

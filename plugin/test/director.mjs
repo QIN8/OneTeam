@@ -88,7 +88,7 @@ async function waitFor(fn, label, timeoutMs = 10000) {
 }
 
 async function begin(h, name = '团队周报助手') {
-  const created = await h.mgr.createProject({ name, customer: '运营负责人', goal: '我们每周靠群消息收周报很乱，想要一个录入和查看周报的本地小工具。', cwd: h.cwd })
+  const created = await h.mgr.createProject({ name, customer: '运营负责人', goal: '我们每周靠群消息收周报很乱，想要一个录入和查看周报的本地小工具。', cwd: h.cwd, autoRun: false })
   const id = created.project.id
   await h.mgr.analyzeRequirements(id, {})
   await h.mgr.confirmRequirements(id, { version: 1 })

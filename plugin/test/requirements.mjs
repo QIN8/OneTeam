@@ -87,7 +87,7 @@ async function waitFor(fn, label, timeoutMs = 8000) {
 
 try {
   // A. Full workflow: requirements -> confirm -> plan -> start -> work -> review -> final review.
-  const created = await mgr.createProject({ name: '团队周报助手', customer: '运营负责人', goal: '我们每周靠群消息收周报很乱，想要一个能录入和查看周报的本地小工具。', cwd })
+  const created = await mgr.createProject({ name: '团队周报助手', customer: '运营负责人', goal: '我们每周靠群消息收周报很乱，想要一个能录入和查看周报的本地小工具。', cwd, autoRun: false })
   const id = created.project.id
   assert.equal(created.project.customer, '运营负责人')
   assert.equal('pm' in mgr.snapshot().agents.reduce((o, a) => ((o[a.id] = a), o), {}), true)
@@ -171,7 +171,7 @@ try {
   assert.equal(snap.projects.find((p) => p.id === id).usage.costUsd, 0.01)
 
   // B. Changing the customer goal after confirmation invalidates the PRD; PM must revise v2 and customer must reconfirm.
-  const p2 = (await mgr.createProject({ name: '周报助手二期', customer: '客户B', goal: '原始目标：只做周报录入。', cwd: path.join(tmp, 'work2') })).project
+  const p2 = (await mgr.createProject({ name: '周报助手二期', customer: '客户B', goal: '原始目标：只做周报录入。', cwd: path.join(tmp, 'work2'), autoRun: false })).project
   const w2 = await mgr.analyzeRequirements(p2.id, {})
   assert.equal(w2.requirements.version, 1)
   await mgr.confirmRequirements(p2.id, { version: 1 })
@@ -195,7 +195,7 @@ try {
   assert.equal(planned2.tasks.length, 1)
 
   // C. Manual tasks are allowed only once a confirmed PRD exists.
-  const p3 = (await mgr.createProject({ name: '手工工单验证', customer: '客户C', goal: '验证手工建单前置条件。', cwd: path.join(tmp, 'work3') })).project
+  const p3 = (await mgr.createProject({ name: '手工工单验证', customer: '客户C', goal: '验证手工建单前置条件。', cwd: path.join(tmp, 'work3'), autoRun: false })).project
   await assert.rejects(mgr.addTask(p3.id, { title: '手工单' }), (e) => e.code === 'PRD_REQUIRED')
   await mgr.analyzeRequirements(p3.id, {})
   await assert.rejects(mgr.addTask(p3.id, { title: '手工单' }), (e) => e.code === 'PRD_UNCONFIRMED')

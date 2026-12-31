@@ -76,13 +76,13 @@ async function dispatch(mgr, input) {
     case 'probeAgent':
       return await mgr.probeAgent(p.agentId)
     case 'createProject':
-      return await mgr.createProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
+      return await mgr.createProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec', 'autoRun']))
     case 'pickProjectFolder':
       return await pickProjectFolder(p.initialDir || p.cwd || '')
     case 'importProject':
-      return await mgr.importProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
+      return await mgr.importProject(p.project || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec', 'autoRun']))
     case 'updateProject':
-      return await mgr.updateProject(p.projectId, p.patch || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec']))
+      return await mgr.updateProject(p.projectId, p.patch || pickPatch(p, ['name', 'goal', 'customer', 'cwd', 'budgetUsd', 'maxParallel', 'maxRework', 'taskMaxTurns', 'reviewTimeoutSec', 'autoRun']))
     case 'deleteProject':
       return await mgr.deleteProject(p.projectId)
     case 'setActiveProject':
@@ -107,6 +107,8 @@ async function dispatch(mgr, input) {
       return await mgr.pauseProject(p.projectId)
     case 'resumeProject':
       return await mgr.resumeProject(p.projectId)
+    case 'resumeAutoPilot':
+      return await mgr.resumeAutoPilot(p.projectId || null)
     case 'cancelProject':
       return await mgr.cancelProject(p.projectId)
     case 'retryTask':
@@ -132,6 +134,7 @@ export default {
       await store.load()
       const providers = new ProviderHub(ctx, console)
       manager = new OneTeamManager({ ctx, store, providers, stateDir, projectsDir, logger: console })
+      await manager.resumeAutoPilot()
       try { manager._log('ready · state at', stateDir) } catch { /* ignore */ }
       return manager
     })()

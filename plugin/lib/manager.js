@@ -65,6 +65,10 @@ export class OneTeamManager {
     this._scheduleRunning = new Set()
     this._scheduleAgain = new Set()
     this._scheduleQueued = new Set()
+    // Full-delivery autopilot: after PRD creation it auto-confirms, plans and
+    // starts the project. Pausing/terminating still stops it at any point.
+    this._autoRunning = new Set()
+    this._autoQueued = new Set()
     // Runtime-only director health. A director that fails or is unreachable is
     // bypassed for a cooldown window so the remaining directors can continue.
     this._directorHealth = new Map()
@@ -260,6 +264,113 @@ export class OneTeamManager {
     return usage.costUsd >= project.budgetUsd
   }
 
+  _kickAuto(projectId) {
+    if (this.disposed || !projectId) return
+    if (this._autoQueued.has(projectId) || this._autoRunning.has(projectId)) return
+    this._autoQueued.add(projectId)
+    queueMicrotask(async () => {
+      this._autoQueued.delete(projectId)
+      if (this.disposed || this._autoRunning.has(projectId)) return
+      const peek = this.state.projects.find((x) => x.id === projectId)
+      if (!peek || peek.autoRun === false || peek.status !== 'draft') return
+      this._autoRunning.add(projectId)
+      try {
+        await this._autoAdvance(projectId)
+      } catch (err) {
+        this._log('autopilot error', err?.stack || err)
+      } finally {
+        this._autoRunning.delete(projectId)
+      }
+    })
+  }
+
+  async _autoAdvance(projectId) {
+    for (let step = 0; step < 8; step++) {
+      if (this.disposed) return
+      const p = this.state.projects.find((x) => x.id === projectId)
+      if (!p || p.autoRun === false || p.status !== 'draft') return
+      const r = p.requirements
+      if (!r || r.status !== 'done' || !r.data || r.stale) {
+        // A host restart can interrupt the PM analysis. Retry only that exact
+        // interruption once; ordinary model failures still wait for a human.
+        if (r?.status === 'failed' && this.store?.interruptedRequirementIds?.has(p.id) && !this._requirementsBusy(p) && !p.tasks.length) {
+          this.store.interruptedRequirementIds.delete(p.id)
+          try {
+            await this.analyzeRequirements(projectId, {})
+          } catch (err) {
+            this._log('autopilot requirements resume stopped', err?.message || err)
+            return
+          }
+          continue
+        }
+        return
+      }
+      if (!r.confirmedAt) {
+        try {
+          await this.confirmRequirements(projectId, { version: r.version, auto: true })
+        } catch (err) {
+          this._log('autopilot confirm stopped', err?.message || err)
+          return
+        }
+        continue
+      }
+      if (this._requirementsBusy(p) || this._planning.has(p.id) || p.plan?.status === 'running') return
+      if (!p.tasks.length) {
+        if (p.plan?.status === 'failed' && this.store?.interruptedPlanIds?.has(p.id)) {
+          this.store.interruptedPlanIds.delete(p.id)
+          try {
+            await this.planProject(projectId)
+          } catch (err) {
+            this._log('autopilot plan resume stopped', err?.message || err)
+            return
+          }
+          continue
+        }
+        // A failed plan needs a human look / retry; never spin on it.
+        if (p.plan?.status === 'failed') return
+        try {
+          await this.planProject(projectId)
+        } catch (err) {
+          this._log('autopilot plan stopped', err?.message || err)
+          return
+        }
+        continue
+      }
+      try {
+        await this.startProject(projectId)
+      } catch (err) {
+        this._log('autopilot start stopped', err?.message || err)
+      }
+      return
+    }
+  }
+
+  // Called once after the plugin loads: resume legacy draft projects and any
+  // autopilot project that was interrupted by a host restart. Explicitly
+  // paused projects stay paused unless the interruption was recorded by the store.
+  async resumeAutoPilot(projectId = null) {
+    if (this.disposed) return { projectIds: [] }
+    const kick = []
+    const resumed = []
+    for (const p of this.state.projects) {
+      if (projectId && p.id !== projectId) continue
+      if (p.autoRun === false) continue
+      if (this.store?.interruptedAutoIds?.has(p.id) && p.status === 'paused') {
+        this.store.interruptedAutoIds.delete(p.id)
+        p.status = 'running'
+        p.updatedAt = nowIso()
+        this._event(p, 'system', '全自动交付：宿主恢复后继续执行', '上次运行被宿主重启中断；项目已恢复为运行状态，调度器将重新派发未完成工单并自动验收。', 'info')
+        resumed.push(p.id)
+      } else if (p.status === 'draft') {
+        kick.push(p.id)
+      }
+    }
+    if (resumed.length) await this._save()
+    for (const id of resumed) this._schedule(id)
+    for (const id of kick) this._kickAuto(id)
+    return { projectIds: [...resumed, ...kick] }
+  }
+
   // ---------------------------------------------------------------- snapshot
   snapshot() {
     const allRuns = []
@@ -328,6 +439,7 @@ export class OneTeamManager {
           planning: this._planning.has(p.id) || p.plan?.status === 'running',
           analyzingRequirements: this._requirementsBusy(p),
           requirementsStatus: p.requirements?.status || null,
+          autoRunning: this._autoRunning.has(p.id) || this._autoQueued.has(p.id),
           canEdit: ['draft', 'paused'].includes(p.status) && !p.runs.some((r) => r.status === 'running') && !this._active.get(p.id)?.size && !this._requirementsBusy(p) && !this._planning.has(p.id),
         },
         usage: {
@@ -346,7 +458,7 @@ export class OneTeamManager {
       now: nowIso(),
       service: {
         name: 'dsh-oneteam',
-        version: '0.1.0',
+        version: '0.5.0',
         startedAt: this.startedAt,
         stateDir: this.stateDir,
         projectsDir: this.projectsDir,
@@ -359,6 +471,7 @@ export class OneTeamManager {
         maxRework: DEFAULT_SETTINGS.maxRework,
         taskMaxTurns: 40,
         reviewTimeoutSec: this._defaultReviewTimeoutSec(),
+        autoRun: true,
       },
       agents,
       projects,
@@ -570,6 +683,10 @@ export class OneTeamManager {
     if ('maxRework' in input || creating) out.maxRework = clampInt(input.maxRework, 0, 3, DEFAULT_SETTINGS.maxRework)
     if ('taskMaxTurns' in input || creating) out.taskMaxTurns = clampInt(input.taskMaxTurns, 2, 120, 40)
     if ('reviewTimeoutSec' in input || creating) out.reviewTimeoutSec = clampInt(input.reviewTimeoutSec, 60, 3600, this._defaultReviewTimeoutSec())
+    if ('autoRun' in input || creating) {
+      const raw = input.autoRun
+      out.autoRun = !(raw === false || raw === 'false' || raw === 0 || raw === '0')
+    }
     return out
   }
 
@@ -608,6 +725,7 @@ export class OneTeamManager {
       maxRework: fields.maxRework ?? DEFAULT_SETTINGS.maxRework,
       taskMaxTurns: fields.taskMaxTurns ?? 40,
       reviewTimeoutSec: fields.reviewTimeoutSec ?? this._defaultReviewTimeoutSec(),
+      autoRun: fields.autoRun !== false,
       status: 'draft',
       tasks: [],
       runs: [],
@@ -691,6 +809,7 @@ export class OneTeamManager {
     p.updatedAt = nowIso()
     this._event(p, 'system', '项目设置已更新', '执行参数已保存。', 'info')
     await this._save()
+    if (p.autoRun !== false && p.status === 'draft') this._kickAuto(p.id)
     return { project: clone(p) }
   }
 
@@ -889,6 +1008,7 @@ export class OneTeamManager {
       error: null,
       pendingFeedback: rawFeedback || null,
       feedbackHistory: historyBefore,
+      confirmedBy: null,
     }
     this._analyzingRequirements.add(p.id)
     const ac = new AbortController()
@@ -932,6 +1052,7 @@ export class OneTeamManager {
         finishedAt,
         updatedAt: finishedAt,
         confirmedAt: null,
+        confirmedBy: null,
         stale: false,
         error: null,
         pendingFeedback: null,
@@ -943,10 +1064,12 @@ export class OneTeamManager {
       this._event(p, 'report', '产品经理完成 PRD v' + version + '：' + (parsed.title || p.name),
         (parsed.summary ? parsed.summary + '\n' : '')
         + '功能需求 ' + parsed.functionalRequirements.length + ' 条 · 用户故事 ' + parsed.userStories.length
-        + ' 条 · 待澄清 ' + parsed.openQuestions.length + ' 项；等待客户确认。' + (loc ? '\nPRD：' + loc : '')
+        + ' 条 · 待澄清 ' + parsed.openQuestions.length + ' 项；'
+        + (p.autoRun !== false ? '全自动交付已开启，将自动确认并进入拆解与执行。' : '等待客户确认。') + (loc ? '\nPRD：' + loc : '')
         + (p.requirements.workspaceError ? '\n工作区副本写入失败：' + p.requirements.workspaceError : ''),
         'success', { agentId: pm.id, runId: run.id })
       await this._save()
+      if (p.autoRun !== false) this._kickAuto(p.id)
       return { requirements: clone(p.requirements) }
     } catch (err) {
       if (this.disposed) throw bad('ABORTED', '插件已卸载')
@@ -1005,20 +1128,29 @@ export class OneTeamManager {
       throw bad('PRD_VERSION_MISMATCH', '产品需求文档已更新，请刷新并核对最新版本后再确认')
     }
     if (r.confirmedAt) return { requirements: clone(r), alreadyConfirmed: true }
+    const autoConfirmed = input?.auto === true
     const confirmedAt = nowIso()
     const pm = productManagerOf(this.state.agents) || { id: r.authorId || 'pm', name: r.authorName || '产品经理', title: r.authorTitle || '' }
     r.confirmedAt = confirmedAt
+    r.confirmedBy = autoConfirmed ? 'auto' : 'customer'
     r.updatedAt = confirmedAt
     r.markdown = renderRequirementMarkdown({
       project: p, data: r.data, version: r.version, pm, feedbackHistory: r.feedbackHistory || [],
-      generatedAt: r.finishedAt || confirmedAt, confirmedAt,
+      generatedAt: r.finishedAt || confirmedAt, confirmedAt, confirmedBy: r.confirmedBy,
     })
     await this._writeRequirementFiles(p)
     p.updatedAt = confirmedAt
-    this._event(p, 'report', '客户已确认 PRD v' + r.version + '：' + (r.data.title || p.name),
-      '专业需求已获客户确认，项目总监可以据此拆解工单并进入开发。' + (r.workspacePath || r.docPath ? '\nPRD：' + (r.workspacePath || r.docPath) : ''),
-      'success', { agentId: pm.id || 'pm' })
+    if (autoConfirmed) {
+      this._event(p, 'report', '全自动推进：已自动确认 PRD v' + r.version + '：' + (r.data.title || p.name),
+        '项目已开启全自动交付，客户确认门由策略自动通过；项目总监将据此拆解工单并自动进入开发、逐单验收与终验。' + (r.workspacePath || r.docPath ? '\nPRD：' + (r.workspacePath || r.docPath) : ''),
+        'success', { agentId: pm.id || 'pm', auto: true })
+    } else {
+      this._event(p, 'report', '客户已确认 PRD v' + r.version + '：' + (r.data.title || p.name),
+        '专业需求已获客户确认，项目总监可以据此拆解工单并进入开发。' + (r.workspacePath || r.docPath ? '\nPRD：' + (r.workspacePath || r.docPath) : ''),
+        'success', { agentId: pm.id || 'pm' })
+    }
     await this._save()
+    if (p.autoRun !== false) this._kickAuto(p.id)
     return { requirements: clone(r) }
   }
 
@@ -1113,6 +1245,7 @@ export class OneTeamManager {
       })
       this._event(p, 'report', '总监完成拆解：' + created.length + ' 张工单', (result.fallback ? '（第一总监不可用，已由备用总监 ' + director.name + ' 完成拆解）\n' : '') + (parsed.summary ? parsed.summary + '\n' : '') + lines.join('\n'), 'success', { agentId: director.id, runId: run.id })
       await this._save()
+      if (p.autoRun !== false) this._kickAuto(p.id)
       return { plan: clone(p.plan), tasks: clone(p.tasks) }
     } catch (err) {
       if (this.disposed) throw bad('ABORTED', '插件已卸载')

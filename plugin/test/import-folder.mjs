@@ -78,7 +78,7 @@ try {
 
   // 2. Importing only needs cwd + requirement. Name comes from the folder; existing files stay untouched.
   const goal = '这是一个已有的 React 商城项目。请加一个订单导出功能：按日期筛选订单，导出当前结果为 CSV，包含订单号、金额、状态；Excel 打开中文不乱码，并补测试。'
-  const imported = await mgr.importProject({ cwd: cwd + path.sep, goal: '  ' + goal + '  ' })
+  const imported = await mgr.importProject({ cwd: cwd + path.sep, goal: '  ' + goal + '  ', autoRun: false })
   const p = imported.project
   assert.equal(p.name, 'existing-mall')
   assert.equal(p.cwd, path.resolve(cwd))
@@ -123,7 +123,7 @@ try {
   const secondDir = path.join(tmp, '已有项目-二')
   await fs.mkdir(secondDir)
   await fs.writeFile(path.join(secondDir, 'main.py'), 'print("ok")\n', 'utf8')
-  const second = await mgr.importProject({ cwd: secondDir, goal: '给这个 Python 工具加命令行参数' })
+  const second = await mgr.importProject({ cwd: secondDir, goal: '给这个 Python 工具加命令行参数', autoRun: false })
   assert.equal(second.project.name, '已有项目-二')
   assert.equal(second.project.imported, true)
   assert.equal(mgr.snapshot().projects.length, 2)

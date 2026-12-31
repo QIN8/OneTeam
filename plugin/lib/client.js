@@ -772,7 +772,7 @@
               }),
               h('div', { className: 'ot-nav-right' },
                 p ? h('span', { className: 'ot-nav-pill' }, h('span', { className: 'ot-dot ' + (p.status === 'running' ? 'working' : 'idle'), style: { width: '5px', height: '5px' } }), short(p.name, 22), ' · ', (PROJECT_STATUS[p.status] || [p.status])[0]) : h('span', { className: 'ot-nav-pill' }, '尚未创建项目'),
-                h('span', { className: 'ot-nav-pill' }, '产品经理对接 → 客户确认 PRD → 总监拆解 → 执行验收 → 终验归档')
+                h('span', { className: 'ot-nav-pill' }, '描述需求 → 全自动分析并确认 PRD → 自动拆解 · 派单 · 验收 · 终验归档')
               )
             ),
             h('div', { className: 'ot-body' },
@@ -847,7 +847,7 @@
             var order = ['pm', 'codebuddy', 'doubao', 'codex', 'dsh']
             return order.indexOf(a.id) - order.indexOf(b.id)
           })
-          var steps = ['客户提出需求', '产品经理产出 PRD', '客户确认 PRD', '总监池拆解 · Codex 优先 / DeepSeek 兜底', '团队执行 · 复杂任务总监攻坚', '逐单验收 → 终验归档']
+          var steps = ['选择/新建项目并描述需求', '全自动分析并确认 PRD', '总监自动拆解 · Codex 优先 / DeepSeek 兜底', '团队自动执行 · 复杂任务总监攻坚', '逐单自动验收 → 自动终验归档']
           return h('div', { className: 'ot-card' },
             h('div', { className: 'ot-card-head' },
               h('div', null,
@@ -1280,6 +1280,7 @@
           var stale = !!(req && req.stale)
           var confirmed = !!(req && req.confirmedAt)
           var ready = status === 'done' && hasDoc && confirmed && !stale
+          var autoDelivery = p.autoRun !== false
           var editableProject = p.status === 'draft' && !(p.tasks && p.tasks.length) && !(p.runtime && (p.runtime.planning || p.runtime.finalizing))
           var pm = (data.agents || []).find(function (a) { return a.isProductManager }) || (req && req.authorId ? agentById(data, req.authorId) : null)
           var pmName = (req && req.authorName) || (pm && pm.name) || '产品经理'
@@ -1290,7 +1291,9 @@
             var text = String(feedback || '').trim()
             if (withFeedback && text) payload.feedback = text
             var key = 'requirements-analyze'
-            var okText = hasDoc ? '产品经理已生成新版 PRD，请客户确认' : '产品经理已完成需求分析，请查阅并确认 PRD'
+            var okText = hasDoc
+              ? (autoDelivery ? '产品经理已生成新版 PRD，全自动交付继续推进' : '产品经理已生成新版 PRD，请客户确认')
+              : (autoDelivery ? '需求分析完成，全自动交付开始推进' : '产品经理已完成需求分析，请查阅并确认 PRD')
             act(key, 'analyzeRequirements', payload, okText).then(function (r) {
               if (r) { setFeedback(''); setShowFeedback(false); setShowDoc(true) }
             })
@@ -1308,12 +1311,12 @@
                 h('span', { className: 'ot-ic' }, h(Icon, { name: 'file', size: 14 })),
                 hasDoc ? (req.data.title || '产品需求文档') : '产品需求对接 · PRD',
                 hasDoc ? h(Pill, { tone: 'violet' }, 'PRD v' + version) : null,
-                ready ? h(Pill, { tone: 'ok' }, '客户已确认') : stale ? h(Pill, { tone: 'err' }, '需重新分析') : running ? h(Pill, { tone: 'amber' }, hasDoc ? '正在修订' : '产品经理分析中') : status === 'failed' ? h(Pill, { tone: 'err' }, '分析失败') : status === 'cancelled' ? h(Pill, { tone: 'muted' }, '已停止') : hasDoc ? h(Pill, { tone: 'amber' }, '待客户确认') : h(Pill, { tone: 'muted' }, '待分析')
+                ready ? h(Pill, { tone: 'ok' }, autoDelivery && req.confirmedBy === 'auto' ? '全自动确认' : '客户已确认') : stale ? h(Pill, { tone: 'err' }, '需重新分析') : running ? h(Pill, { tone: 'amber' }, hasDoc ? '正在修订' : '产品经理分析中') : status === 'failed' ? h(Pill, { tone: 'err' }, '分析失败') : status === 'cancelled' ? h(Pill, { tone: 'muted' }, '已停止') : hasDoc ? h(Pill, { tone: 'amber' }, autoDelivery ? '即将自动确认' : '待客户确认') : h(Pill, { tone: 'muted' }, '待分析')
               ),
               h('div', { className: 'ot-prd-sub' },
                 '产品经理：' + pmName + (pm && pm.title ? '（' + pm.title + '）' : '')
                 + (hasDoc ? ' · 更新于 ' + dateTimeStr(req.updatedAt || req.finishedAt || req.startedAt) : '')
-                + (confirmed ? ' · 确认于 ' + dateTimeStr(req.confirmedAt) : '')
+                + (confirmed ? ' · ' + (autoDelivery && req.confirmedBy === 'auto' ? '全自动确认于 ' : '确认于 ') + dateTimeStr(req.confirmedAt) : '')
                 + (hasDoc && Array.isArray(req.data.functionalRequirements) ? ' · ' + req.data.functionalRequirements.length + ' 条功能需求' : '')
               )
             ),
@@ -1325,7 +1328,9 @@
               h('span', { style: { marginTop: '2px' } }, h(Spinner)),
               h('div', { style: { flex: 1, minWidth: 0 } },
                 h('div', { style: { fontWeight: 700, color: '#ffe2b3' } }, hasDoc && version ? '产品经理正在根据客户补充修订 PRD（已保留 v' + version + '，修订完成后生成新版）…' : '产品经理正在做需求澄清与 PRD 撰写…'),
-                h('div', { style: { marginTop: '3px', opacity: 0.9 } }, '通常需要 1–3 分钟。你可以离开页面，进度会自动刷新；分析完成前不允许总监拆解。' + (editableProject ? '' : ' 当前只剩收尾，请稍候。'))
+                h('div', { style: { marginTop: '3px', opacity: 0.9 } }, autoDelivery
+                  ? '通常需要 1–3 分钟。你可以离开页面，进度会自动刷新；分析完成后会自动确认 PRD，并继续拆解、派单、逐单验收与终验，无需手动点击。'
+                  : '通常需要 1–3 分钟。你可以离开页面，进度会自动刷新；分析完成前不允许总监拆解。' + (editableProject ? '' : ' 当前只剩收尾，请稍候。'))
               ),
               editableProject ? h('button', { type: 'button', className: 'ot-btn sm', disabled: busyCancel, onClick: cancelDoc }, busyCancel ? h(Spinner) : h(Icon, { name: 'xCircle', size: 12 }), busyCancel ? '停止中…' : '停止分析') : null
             )
@@ -1342,15 +1347,21 @@
             )
           } else if (ready) {
             statusBlock = h('div', { className: 'ot-detail-note', style: { marginTop: '9px', borderLeftColor: 'rgba(53,226,195,.7)', background: 'rgba(53,226,195,.055)', color: '#b9f1e7' } },
-              h(Icon, { name: 'checkCircle', size: 12 }), ' 客户已确认 PRD v' + version + '。项目总监可据此拆解为可验收工单；若客户还要调整，可在下方补充需求生成新版（会重新进入待确认）。'
+              h(Icon, { name: 'checkCircle', size: 12 }), autoDelivery
+                ? ' PRD v' + version + ' 已自动确认，全自动交付正在推进：自动拆解工单 → 自动派单 → 逐单验收 → 终验归档，无需手动点击。如需逐步确认，请在「项目设置」关闭全自动交付。'
+                : ' 客户已确认 PRD v' + version + '。项目总监可据此拆解为可验收工单；若客户还要调整，可在下方补充需求生成新版（会重新进入待确认）。'
             )
           } else if (hasDoc) {
             statusBlock = h('div', { className: 'ot-detail-note warn', style: { marginTop: '9px' } },
-              h('b', null, '请客户确认：'), '请先核对产品经理整理的 PRD（黄金圈、范围、用户故事、FR 编号与验收标准）。确认无误后点击“确认 PRD，交给总监”；需要调整请在下方补充反馈，产品经理会生成新版。'
+              autoDelivery
+                ? h(React.Fragment, null, h('b', null, '正在自动确认：'), ' PRD v' + version + ' 已生成，全自动交付将自动确认并进入拆解、执行与验收，无需手动点击。需要调整可在下方补充反馈，产品经理会生成新版。')
+                : h(React.Fragment, null, h('b', null, '请客户确认：'), '请先核对产品经理整理的 PRD（黄金圈、范围、用户故事、FR 编号与验收标准）。确认无误后点击“确认 PRD，交给总监”；需要调整请在下方补充反馈，产品经理会生成新版。')
             )
           } else {
             statusBlock = h('div', { className: 'ot-detail-note', style: { marginTop: '9px' } },
-              '你只需要像客户一样说清业务目标，不必写技术方案。产品经理会把原始需求转化为专业 PRD（产品目标、用户、功能需求、范围、验收标准与待澄清问题），经你确认后再交给项目总监拆单与团队实施。'
+              autoDelivery
+                ? '你只需要像客户一样说清业务目标，不必写技术方案。产品经理会把原始需求转化为专业 PRD，随后全自动交付会自动确认、拆解工单、派单执行、逐单验收并终验归档。可在「项目设置」关闭全自动交付，改为每步由你确认。'
+                : '你只需要像客户一样说清业务目标，不必写技术方案。产品经理会把原始需求转化为专业 PRD（产品目标、用户、功能需求、范围、验收标准与待澄清问题），经你确认后再交给项目总监拆单与团队实施。'
             )
           }
           var docBlock = hasDoc && (showDoc || running || !ready) ? h(MarkdownDoc, { text: req.markdown || '' }) : null
@@ -1377,11 +1388,13 @@
           var actions = []
           if (!running && editableProject) {
             if (!hasDoc && !stale) {
-              actions.push(h('button', { key: 'analyze', type: 'button', className: 'ot-btn primary sm', disabled: busyAnalyze || pmDisabled || (status === 'failed' || status === 'cancelled' ? false : false), onClick: function () { analyze(false) } },
-                busyAnalyze ? h(Spinner) : h(Icon, { name: 'spark', size: 12 }), busyAnalyze ? '产品经理分析中…' : (status === 'failed' || status === 'cancelled' ? '重新让产品经理分析需求' : '让产品经理分析需求，生成 PRD')
-              ))
+              if (!autoDelivery || status === 'failed' || status === 'cancelled') {
+                actions.push(h('button', { key: 'analyze', type: 'button', className: 'ot-btn primary sm', disabled: busyAnalyze || pmDisabled, onClick: function () { analyze(false) } },
+                  busyAnalyze ? h(Spinner) : h(Icon, { name: 'spark', size: 12 }), busyAnalyze ? '产品经理分析中…' : (autoDelivery ? '重试全自动交付' : (status === 'failed' || status === 'cancelled' ? '重新让产品经理分析需求' : '让产品经理分析需求，生成 PRD'))
+                ))
+              }
             } else if (hasDoc && !stale) {
-              if (!confirmed) {
+              if (!confirmed && !autoDelivery) {
                 actions.push(h('button', { key: 'confirm', type: 'button', className: 'ot-btn primary sm', disabled: busyConfirm || busyAnalyze, onClick: confirmDoc },
                   busyConfirm ? h(Spinner) : h(Icon, { name: 'checkCircle', size: 12 }), busyConfirm ? '确认中…' : '确认 PRD，交给总监拆解'
                 ))
@@ -1391,6 +1404,9 @@
               ))
               if (pmDisabled) actions.push(h('span', { key: 'pmoff', className: 'ot-hint' }, '产品经理已停用；如需分析，请到「团队身份」启用。'))
             }
+          }
+          if (autoDelivery && !running && editableProject && !stale && status !== 'failed' && status !== 'cancelled') {
+            actions.push(h('span', { key: 'autohint', className: 'ot-hint', style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }, h(Spinner), ' 全自动交付进行中：会自动确认 PRD，并继续拆解、派单、验收与终验，无需手动点击。'))
           }
           if (running && !editableProject) {
             actions.push(h('span', { key: 'runwait', className: 'ot-hint' }, h(Spinner), ' 需求分析运行中，完成后会自动刷新…'))
@@ -1422,6 +1438,16 @@
             h('label', { className: 'ot-label' }, props.label, props.required ? h('em', null, '*') : null),
             props.children,
             props.hint ? h('div', { className: 'ot-hint' }, props.hint) : null
+          )
+        }
+
+        function AutoRunToggle(props) {
+          return h('label', { className: 'ot-check', style: { gridColumn: '1 / -1', padding: '9px 10px', borderRadius: '9px', background: 'rgba(53,226,195,.055)', border: '1px solid rgba(53,226,195,.18)' } },
+            h('input', { type: 'checkbox', checked: !!props.checked, onChange: function (e) { props.onChange(e.target.checked) } }),
+            h('span', null,
+              h('b', { style: { color: '#b9f1e7' } }, '全自动交付（推荐）'),
+              h('div', { className: 'ot-hint', style: { marginTop: '2px' } }, '开启后：需求分析完成会自动确认 PRD → 自动拆单 → 自动派单 → 逐单验收 → 自动终验归档，无需逐阶段点击。模型报错、预算耗尽、返工超限时才会停下等待处理。关闭后可在每个阶段手动确认与启动。')
+            )
           )
         }
 
@@ -1465,6 +1491,7 @@
               maxRework: String(existing ? existing.maxRework : (defaults.maxRework === undefined ? 1 : defaults.maxRework)),
               taskMaxTurns: String(existing ? (existing.taskMaxTurns || 40) : (defaults.taskMaxTurns || 40)),
               reviewTimeoutSec: String(existing ? (existing.reviewTimeoutSec || 900) : (defaults.reviewTimeoutSec || 900)),
+              autoRun: existing ? existing.autoRun !== false : true,
             }
           })
           var f = fs[0], setF = fs[1]
@@ -1489,14 +1516,23 @@
             var payload = {
               name: name, customer: String(f.customer || '').trim(), goal: goal, cwd: String(f.cwd || '').trim(),
               budgetUsd: budget, maxParallel: Number(f.maxParallel), maxRework: Number(f.maxRework),
-              taskMaxTurns: taskTurns, reviewTimeoutSec: reviewSec,
+              taskMaxTurns: taskTurns, reviewTimeoutSec: reviewSec, autoRun: f.autoRun !== false,
             }
+            var manualMode = f.autoRun === false
             var pr = existing
               ? act('project-save', 'updateProject', { projectId: existing.id, patch: payload }, '项目设置已保存')
-              : act('project-save', 'createProject', { project: payload }, '项目已创建；下一步让产品经理把需求整理为 PRD')
-            pr.then(function (r) { if (r) props.onClose() })
+              : act('project-save', 'createProject', { project: payload }, manualMode ? '项目已创建（手动模式）；下一步让产品经理把需求整理为 PRD' : '项目已创建，正在启动全自动交付：产品经理分析需求中…')
+            pr.then(function (r) {
+              if (!r) return
+              props.onClose()
+              if (!existing && !manualMode) {
+                var prj = r.project
+                if (!prj && r.state && Array.isArray(r.state.projects)) prj = r.state.projects.find(function (x) { return x.id === r.state.activeProjectId }) || null
+                if (prj && prj.id) act('requirements-analyze', 'analyzeRequirements', { projectId: prj.id }, '全自动交付已启动：需求分析完成后会自动确认 PRD、拆解、派单、验收与终验')
+              }
+            })
           }
-          return h(Modal, { title: existing ? '编辑项目设置' : '新建项目 · 客户提需求', sub: existing ? '调整客户需求、工作目录与成本护栏；运行中的项目请先暂停。改动已确认的客户需求/目标会使 PRD 过期，需要产品经理重新分析。' : '你只需像客户一样说清想要什么；产品经理会把它翻译成专业 PRD，经你确认后交给项目总监拆解与验收。', icon: 'folder', wide: true, onClose: props.onClose, busy: busy },
+          return h(Modal, { title: existing ? '编辑项目设置' : '新建项目 · 客户提需求', sub: existing ? '调整客户需求、工作目录、成本护栏与全自动交付模式；运行中的项目请先暂停。改动已确认的客户需求/目标会使 PRD 过期，需要产品经理重新分析。' : '你只需像客户一样说清想要什么；默认全自动从需求分析推进到最终验收，无需逐阶段确认。', icon: 'folder', wide: true, onClose: props.onClose, busy: busy },
             h('form', { onSubmit: submit },
               h('div', { className: 'ot-form-grid' },
                 h(Field, { label: '项目名称', required: true },
@@ -1508,7 +1544,7 @@
                 h(Field, { label: '预算上限（USD）', hint: '留空 = 不设上限。已知花费达到上限会自动暂停项目。' },
                   h('input', { className: 'ot-input', type: 'number', min: 0, step: '0.01', value: f.budget, placeholder: '例如 2.5', onChange: function (e) { set('budget', e.target.value) } })
                 ),
-                h(Field, { label: '客户原始需求', required: true, span: true, hint: '不用写技术方案，也不必一次写得完美：说清给谁用、要解决什么问题、希望有什么功能、哪些不能接受。产品经理负责整理成专业 PRD，并向你确认。' },
+                h(Field, { label: '客户原始需求', required: true, span: true, hint: '不用写技术方案，也不必一次写得完美：说清给谁用、要解决什么问题、希望有什么功能、哪些不能接受。产品经理负责整理成专业 PRD；全自动模式下会直接确认并推进交付，关闭全自动时会停下来待你确认。' },
                   h('textarea', { className: 'ot-textarea', rows: 5, value: f.goal, placeholder: '例如：我们是一个 8 人小团队，现在用聊天记录收集周报，容易漏、也不好查。想做一个简单的团队周报看板：能新增、修改、删除周报，按成员和状态筛选，本周完成和阻塞一目了然，刷新后数据还在。希望月底前能用上，界面清爽、手机也能看。', onChange: function (e) { set('goal', e.target.value) } })
                 ),
                 h(Field, { label: '工作目录', span: true, hint: '必须是绝对路径；所有员工都在此目录内读写交付物，不访问目录之外的文件。留空使用默认工作区：' + (defaults.cwd || '（未配置）') },
@@ -1529,7 +1565,8 @@
                 ),
                 h(Field, { label: '单次验收超时（秒）', hint: '60–3600，默认 900。总监单工单验收与项目终验共用这个时间预算；交付复杂时调高，避免核验到一半被中止。' },
                   h('input', { className: 'ot-input', type: 'number', min: 60, max: 3600, step: 1, value: f.reviewTimeoutSec, onChange: function (e) { set('reviewTimeoutSec', e.target.value) } })
-                )
+                ),
+                h(AutoRunToggle, { checked: f.autoRun !== false, onChange: function (v) { set('autoRun', v) } })
               ),
               h('div', { className: 'ot-modal-foot' },
                 h('button', { type: 'button', className: 'ot-btn ghost', disabled: busy, onClick: props.onClose }, '取消'),
@@ -1548,6 +1585,8 @@
           var submitting = !!s.busy['project-import']
           var picking = !!s.busy['project-folder-pick']
           var busy = submitting || picking
+          var ars = React.useState(true)
+          var autoRun = ars[0], setAutoRun = ars[1]
 
           function browse() {
             if (busy) return
@@ -1563,24 +1602,24 @@
             var text = String(goal || '').trim()
             if (!dir) { notify('error', '请先选择已有项目文件夹，或粘贴文件夹的绝对路径'); return }
             if (!text) { notify('error', '请用客户口吻描述这次要在已有项目里完成什么需求'); return }
-            act('project-import', 'importProject', { cwd: dir, goal: text }, '已关联已有项目；下一步让产品经理把需求整理为 PRD').then(function (r) {
+            act('project-import', 'importProject', { cwd: dir, goal: text, autoRun: autoRun }, autoRun ? '已关联已有项目，全自动交付正在启动：分析、确认、拆解、派单、验收与终验自动推进' : '已关联已有项目；下一步让产品经理把需求整理为 PRD').then(function (r) {
               if (!r) return
               var prj = r.project
               if (!prj && r.state && Array.isArray(r.state.projects)) prj = r.state.projects.find(function (x) { return x.id === r.state.activeProjectId }) || null
               if (props.onClose) props.onClose()
-              if (prj && prj.id) act('requirements-analyze', 'analyzeRequirements', { projectId: prj.id }, '产品经理已完成 PRD，请确认或补充需求')
+              if (prj && prj.id) act('requirements-analyze', 'analyzeRequirements', { projectId: prj.id }, autoRun ? '需求已提交，全自动交付开始推进' : '产品经理已完成 PRD，请确认或补充需求')
             })
           }
 
           var trimmed = String(cwd || '').trim().replace(/[\\/]+$/, '')
           var parts = trimmed ? trimmed.split(/[\\/]/) : []
           var base = parts.length ? (parts[parts.length - 1] || trimmed) : ''
-          return h(Modal, { title: '导入已有项目 · 选文件夹，说需求', sub: '直接使用本机已有项目目录：不复制、不移动、不需要填写项目名与工作目录。选好文件夹后只写需求，产品经理会整理成 PRD 交给你确认。', icon: 'folder', wide: true, onClose: props.onClose, busy: busy },
+          return h(Modal, { title: '导入已有项目 · 选文件夹，说需求', sub: '直接使用本机已有项目目录：不复制、不移动、不需要填写项目名与工作目录。选好文件夹后只写需求，默认全自动推进到终验归档，无需逐阶段确认。', icon: 'folder', wide: true, onClose: props.onClose, busy: busy },
             h('form', { onSubmit: submit },
               h('div', { className: 'ot-import-steps' },
                 h('span', { className: 'ot-import-step' + (cwd.trim() ? ' on' : '') }, '① 选择已有项目文件夹'),
                 h('span', { className: 'ot-import-step' + (goal.trim() ? ' on' : '') }, '② 描述需求'),
-                h('span', { className: 'ot-import-step' }, '③ 确认 PRD')
+                h('span', { className: 'ot-import-step' }, '③ 全自动拆解、执行与验收')
               ),
               h('div', { className: 'ot-import-folder' + (cwd.trim() ? ' chosen' : '') },
                 h('div', { className: 'ot-import-folder-ic' }, h(Icon, { name: cwd.trim() ? 'checkCircle' : 'folder', size: 22 })),
@@ -1600,13 +1639,14 @@
               h(Field, { label: '这次想在这个项目里做什么？', required: true, hint: '直接说需求：要新增或修改什么、给谁用、希望达到什么效果。不用再填项目名、客户或工作目录，也不用先手动拆任务。' },
                 h('textarea', { className: 'ot-textarea', rows: 5, value: goal, placeholder: '例如：这是一个已有的 React 商城项目。请帮我加一个订单导出功能：订单列表可以按日期筛选，导出当前筛选结果为 CSV，包含订单号、金额、状态；导出的文件在 Excel 打开中文不乱码，并补上对应的测试。', onChange: function (e) { setGoal(e.target.value) } })
               ),
+              h(AutoRunToggle, { checked: autoRun, onChange: setAutoRun }),
               h('div', { className: 'ot-import-note' },
-                h('div', null, h(Icon, { name: 'file', size: 12, style: { display: 'inline', verticalAlign: '-2px', marginRight: '5px' } }), '导入后直接进入「产品经理分析需求 → 你确认 PRD」。OneTeam 只会在原文件夹内工作；如果已有同名的 OneTeam PRD 文件，会自动换名保存，不覆盖原文件。'),
+                h('div', null, h(Icon, { name: 'file', size: 12, style: { display: 'inline', verticalAlign: '-2px', marginRight: '5px' } }), autoRun ? '导入并描述需求后，全自动完成 PRD 分析 → 自动确认 → 拆单 → 派单 → 逐单验收 → 终验归档。OneTeam 只会在原文件夹内工作；如果已有同名的 OneTeam PRD 文件，会自动换名保存，不覆盖原文件。' : '导入后进入「产品经理分析需求 → 你确认 PRD → 手动拆解、执行与终验」。OneTeam 只会在原文件夹内工作；如果已有同名的 OneTeam PRD 文件，会自动换名保存，不覆盖原文件。'),
                 h('div', { style: { marginTop: '4px' } }, h(Icon, { name: 'folder', size: 12, style: { display: 'inline', verticalAlign: '-2px', marginRight: '5px' } }), '执行阶段会在该文件夹写入交付物，建议先在原项目中提交 Git 或做好备份。预算、并行度、模型等默认值之后可在「项目设置 / 团队身份」里调整。')
               ),
               h('div', { className: 'ot-modal-foot' },
                 h('button', { type: 'button', className: 'ot-btn ghost', disabled: busy, onClick: props.onClose }, '取消'),
-                h('button', { type: 'submit', className: 'ot-btn primary', disabled: busy }, submitting ? h(Spinner) : h(Icon, { name: 'spark', size: 13 }), submitting ? '正在导入…' : (picking ? '选择文件夹中…' : '导入并生成 PRD'))
+                h('button', { type: 'submit', className: 'ot-btn primary', disabled: busy }, submitting ? h(Spinner) : h(Icon, { name: 'spark', size: 13 }), submitting ? '正在导入…' : (picking ? '选择文件夹中…' : (autoRun ? '导入并自动推进交付' : '导入并生成 PRD')))
               )
             )
           )
@@ -1696,6 +1736,7 @@
           var data = props.data
           var projects = data.projects || []
           var p = activeProject(data)
+          var autoRun = !!(p && p.autoRun !== false)
           var op = React.useState({})
           var open = op[0], setOpen = op[1]
           var pm = React.useState(null)
@@ -1779,7 +1820,7 @@
                 h('div', { className: 'ot-empty', style: { padding: '38px 18px' } },
                   h('span', { className: 'ot-empty-ic' }, h(Icon, { name: 'folder', size: 34 })),
                   h('b', { style: { fontSize: '14px' } }, '已有项目，选文件夹写需求；或从零新建'),
-                  h('span', null, '已有项目：选择文件夹 → 描述这次的需求 → 产品经理整理 PRD → 你确认后由总监池拆解并分派团队执行。全程在原文件夹内工作，不复制、不移动已有代码。'),
+                  h('span', null, '已有项目：选择文件夹 → 描述这次的需求 → 全自动交付（默认）完成 PRD 分析、自动确认、总监拆解、团队执行、逐单验收与终验归档，全程在原文件夹内工作，不复制、不移动已有代码。也可以关闭全自动交付，改为逐阶段手动确认。'),
                   h('div', { className: 'ot-inline', style: { gap: '7px', marginTop: '4px', justifyContent: 'center' } },
                     h('button', { type: 'button', className: 'ot-btn primary', onClick: function () { setImportModal(true) } }, h(Icon, { name: 'folder', size: 13 }), '导入已有项目'),
                     h('button', { type: 'button', className: 'ot-btn ghost', onClick: function () { setProjectModal({ project: null }) } }, h(Icon, { name: 'plus', size: 13 }), '新建空白项目')
@@ -1811,11 +1852,24 @@
             }, b ? h(Spinner) : h(Icon, { name: icon, size: 12 }), b && opts.busyLabel ? opts.busyLabel : label))
           }
           var anyWork = busyOf('project-plan') || busyOf('project-start') || busyOf('project-pause') || busyOf('project-resume') || busyOf('project-cancel') || busyOf('project-delete') || busyOf('project-final') || busyOf('requirements-analyze') || busyOf('requirements-confirm') || busyOf('requirements-cancel')
-          if (p.status === 'draft' && !planning && !reqRunning && reqReady) {
-            if (!p.tasks.length) pushBtn('project-plan', 'primary', 'spark', p.plan && p.plan.status === 'failed' ? '重新拆解 PRD' : '总监按 PRD 拆解', plan, { disabled: anyWork, busyLabel: '总监拆解中…', title: 'PRD 已确认；由项目总监把 PRD 拆解为可验收工单（会产生一次模型调用）' })
-            if (p.tasks.length) pushBtn('project-start', 'primary', 'play', '开始执行', start, { disabled: anyWork, busyLabel: '启动中…', title: '调度器按并行度与专长开始派单；执行前会再次校验 PRD 已确认且未过期' })
-          } else if (p.status === 'draft' && !planning && !reqRunning && !reqReady && !p.tasks.length && p.plan && p.plan.status !== 'done') {
-            actions.push(h('button', { key: 'need-prd', type: 'button', className: 'ot-btn primary sm', disabled: true, title: reqRunning ? '产品经理正在分析需求，请等待并确认 PRD' : '请先在上方完成产品需求对接并确认 PRD' }, h(Spinner), reqRunning ? '产品经理整理 PRD 中…' : '等待客户确认 PRD'))
+          if (!autoRun) {
+            if (p.status === 'draft' && !planning && !reqRunning && reqReady) {
+              if (!p.tasks.length) pushBtn('project-plan', 'primary', 'spark', p.plan && p.plan.status === 'failed' ? '重新拆解 PRD' : '总监按 PRD 拆解', plan, { disabled: anyWork, busyLabel: '总监拆解中…', title: 'PRD 已确认；由项目总监把 PRD 拆解为可验收工单（会产生一次模型调用）' })
+              if (p.tasks.length) pushBtn('project-start', 'primary', 'play', '开始执行', start, { disabled: anyWork, busyLabel: '启动中…', title: '调度器按并行度与专长开始派单；执行前会再次校验 PRD 已确认且未过期' })
+            } else if (p.status === 'draft' && !planning && !reqRunning && !reqReady && !p.tasks.length && p.plan && p.plan.status !== 'done') {
+              actions.push(h('button', { key: 'need-prd', type: 'button', className: 'ot-btn primary sm', disabled: true, title: reqRunning ? '产品经理正在分析需求，请等待并确认 PRD' : '请先在上方完成产品需求对接并确认 PRD' }, h(Spinner), reqRunning ? '产品经理整理 PRD 中…' : '等待客户确认 PRD'))
+            }
+          } else {
+            var autoStuck = (req && (req.status === 'failed' || req.status === 'cancelled')) || (p.plan && p.plan.status === 'failed') || p.status === 'needs_attention'
+            if (autoRun && p.status === 'draft' && !planning && !reqRunning && reqReady && p.plan && p.plan.status === 'failed') {
+              pushBtn('project-plan', 'primary', 'refresh', '重试自动拆解', plan, { disabled: anyWork, busyLabel: '总监拆解中…', title: '保留已确认的 PRD 与模型配置，重新由总监拆解；成功后会自动续跑派单、验收与终验' })
+            }
+            if (autoRun && p.status === 'needs_attention' && allDone && !planning && !reqRunning) {
+              pushBtn('project-final', 'violet', 'shield', '重试自动终验', finalReview, { disabled: anyWork, busyLabel: '总监终验中…', title: '全部工单已通过验收；重新提交总监终验并继续自动归档' })
+            }
+            if (!autoStuck && ['draft', 'running', 'finalizing'].indexOf(p.status) >= 0) {
+              actions.push(h('span', { key: 'auto-run', className: 'ot-hint', style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }, h(Spinner), ' 全自动交付推进中，无需手动点击'))
+            }
           }
           if (p.status === 'running' || p.status === 'finalizing') {
             pushBtn('project-pause', 'warn', 'pause', '暂停', pause, { disabled: anyWork, busyLabel: '暂停中…', title: '等待当前运行收尾，不再派发新工单' })
@@ -1823,14 +1877,14 @@
           if (p.status === 'paused') {
             pushBtn('project-resume', 'primary', 'play', '继续执行', resume, { disabled: anyWork, busyLabel: '恢复中…' })
           }
-          if (editable && reqReady) {
+          if (editable && reqReady && !autoRun) {
             pushBtn('task-add', 'ghost', 'plus', '手工添加工单', function () { setTaskModal({ task: null }) }, { disabled: anyWork, title: 'PRD 已确认；手工添加一张可验收工单（不会触发总监拆解）' })
           }
           if (editableStatus && !planning) pushBtn('project-edit', 'ghost', 'edit', '项目设置', function () { setProjectModal({ project: p }) }, { disabled: anyWork })
           if (p.status === 'running' || p.status === 'paused' || p.status === 'needs_attention') {
             if (!planning) pushBtn('project-cancel', 'ghost', 'xCircle', '终止项目', cancel, { disabled: anyWork, busyLabel: '终止中…' })
           }
-          if (allDone && !planning && p.status !== 'finalizing' && !(p.status === 'running')) {
+          if (allDone && !planning && !autoRun && p.status !== 'finalizing' && !(p.status === 'running')) {
             pushBtn('project-final', 'violet', 'shield', p.status === 'completed' ? '重新终验' : '提交总监终验', finalReview, { disabled: anyWork, busyLabel: '总监终验中…', title: '由项目总监复核全部交付物并给出最终验收结论' })
           }
           if (p.finalReview || p.reportPath || p.status === 'completed') {
@@ -1840,14 +1894,14 @@
 
           var planBox = null
           if (planning || (p.plan && p.plan.status === 'running')) {
-            planBox = h('div', { className: 'ot-alert info', style: { marginTop: '12px' } }, h(Spinner), h('span', null, '总监池正在拆解目标并生成可验收工单（Codex 第一总监优先；不可用或失败时 DeepSeek 备用总监自动接管）… 页面会自动刷新，无需重复点击。'))
+            planBox = h('div', { className: 'ot-alert info', style: { marginTop: '12px' } }, h(Spinner), h('span', null, (autoRun ? '全自动交付 · ' : '') + '总监池正在拆解目标并生成可验收工单（Codex 第一总监优先；不可用或失败时 DeepSeek 备用总监自动接管）… 拆完会自动派单、逐单验收并终验，无需重复点击。'))
           } else if (p.plan && p.plan.status === 'failed') {
-            planBox = h('div', { className: 'ot-alert', style: { marginTop: '12px' } }, h(Icon, { name: 'alert', size: 14 }), h('span', null, '智能拆解失败：' + (p.plan.error || '未知错误') + '\n可修正项目目标后重试，或手工添加工单。'))
+            planBox = h('div', { className: 'ot-alert', style: { marginTop: '12px' } }, h(Icon, { name: 'alert', size: 14 }), h('span', null, '智能拆解失败：' + (p.plan.error || '未知错误') + (autoRun ? '\n请修正项目目标或模型配置后重试；也可在「项目设置」关闭全自动交付改为手工处理。' : '\n可修正项目目标后重试，或手工添加工单。')))
           } else if (p.plan && p.plan.status === 'done' && p.plan.summary) {
             planBox = h('div', { className: 'ot-alert ok', style: { marginTop: '12px' } }, h(Icon, { name: 'spark', size: 14 }), h('span', null, '总监拆解说明' + (p.plan.directorName ? '（' + p.plan.directorName + (p.plan.fallbackUsed ? ' · 备用总监接管' : ' · 总监池主拆') + '）' : '') + '：' + p.plan.summary))
           } else if (p.status === 'needs_attention') {
             var fr = p.finalReview
-            var why = fr && fr.verdict !== 'pass' ? ('总监终验未通过：' + (fr.reason || '请查看验收报告')) : '部分工单未通过验收或执行失败。展开对应工单查看总监意见，处理后重试；全部通过后再次提交终验。'
+            var why = fr && fr.verdict !== 'pass' ? ('总监终验未通过：' + (fr.reason || '请查看验收报告')) : ('部分工单未通过验收或执行失败。展开对应工单查看总监意见，处理后重试；' + (autoRun ? '重试后全自动交付会继续推进剩余工单、逐单验收与终验。' : '全部通过后再次提交终验。'))
             planBox = h('div', { className: 'ot-alert warn', style: { marginTop: '12px' } }, h(Icon, { name: 'alert', size: 14 }), h('span', null, why))
           }
           var projectCard = h('div', { className: 'ot-card ot-project-card' },
@@ -1856,6 +1910,7 @@
                 h('div', { className: 'ot-project-titleline' },
                   h('h2', { className: 'ot-project-name' }, p.name),
                   h(StatusPill, { status: p.status }),
+                  autoRun ? h(Pill, { tone: 'ok' }, h(Icon, { name: 'spark', size: 10 }), '全自动交付') : h(Pill, { tone: 'muted' }, '手动确认模式'),
                   p.imported ? h(Pill, { tone: 'cyan' }, h(Icon, { name: 'folder', size: 10 }), '已有项目') : null,
                   p.budgetUsd ? h(Pill, { tone: 'amber' }, '预算 ' + usd(p.budgetUsd)) : null,
                   p.finalReview && p.finalReview.verdict === 'pass' ? h(Pill, { tone: 'ok' }, h(Icon, { name: 'checkCircle', size: 11 }), '已通过总监终验') : null
@@ -1965,11 +2020,13 @@
             h('div', { className: 'ot-empty' },
               h('span', { className: 'ot-empty-ic' }, h(Icon, { name: 'inbox', size: 30 })),
               h('b', null, '还没有工单'),
-              h('span', null, reqReady ? 'PRD 已由客户确认：让总监按 PRD 拆解为可验收工单，或在草稿状态下手工添加工单。每张工单都必须写清交付物和验收标准。' : '先在上方完成「产品经理需求对接 → 客户确认 PRD」，然后由总监把 PRD 拆解为可验收工单；确认前不会派发开发任务。'),
+              h('span', null, autoRun
+                ? (reqReady ? 'PRD 已自动确认，正在自动拆解为可验收工单…' : '请先在上方选择已有项目或新建项目并描述需求；全自动交付会完成 PRD 分析、确认、拆单、派单、逐单验收与终验归档。')
+                : (reqReady ? 'PRD 已由客户确认：让总监按 PRD 拆解为可验收工单，或在草稿状态下手工添加工单。每张工单都必须写清交付物和验收标准。' : '先在上方完成「产品经理需求对接 → 客户确认 PRD」，然后由总监把 PRD 拆解为可验收工单；确认前不会派发开发任务。')),
               h('div', { className: 'ot-inline', style: { gap: '7px', flexWrap: 'wrap', justifyContent: 'center' } },
-                reqReady && (editableStatus && !planning && !p.plan || (editable && p.plan && p.plan.status === 'failed')) ? h('button', { type: 'button', className: 'ot-btn primary sm', disabled: anyWork, onClick: plan }, busyOf('project-plan') ? h(Spinner) : h(Icon, { name: 'spark', size: 13 }), '总监按 PRD 智能拆解') : null,
-                editable && reqReady ? h('button', { type: 'button', className: 'ot-btn sm', disabled: anyWork, onClick: function () { setTaskModal({ task: null }) } }, h(Icon, { name: 'plus', size: 13 }), '手工添加工单') : null,
-                !reqReady ? h('span', { className: 'ot-hint' }, reqRunning ? '产品经理正在分析需求，请稍候…' : '等待 PRD 确认') : null
+                !autoRun && reqReady && (editableStatus && !planning && !p.plan || (editable && p.plan && p.plan.status === 'failed')) ? h('button', { type: 'button', className: 'ot-btn primary sm', disabled: anyWork, onClick: plan }, busyOf('project-plan') ? h(Spinner) : h(Icon, { name: 'spark', size: 13 }), '总监按 PRD 智能拆解') : null,
+                !autoRun && editable && reqReady ? h('button', { type: 'button', className: 'ot-btn sm', disabled: anyWork, onClick: function () { setTaskModal({ task: null }) } }, h(Icon, { name: 'plus', size: 13 }), '手工添加工单') : null,
+                !reqReady && (!autoRun || reqRunning) ? h('span', { className: 'ot-hint' }, reqRunning ? (autoRun ? '全自动交付：产品经理正在分析需求，请稍候…' : '产品经理正在分析需求，请稍候…') : '等待 PRD 确认') : null
               )
             )
           )
@@ -1979,7 +2036,7 @@
             h(RequirementsPanel, { p: p, data: data }),
             h('div', { className: 'ot-inline', style: { justifyContent: 'space-between', marginTop: '2px' } },
               h('div', { className: 'ot-section-title' }, h(Icon, { name: 'layers', size: 14 }), '工单列表', h('span', { className: 'ot-hint', style: { fontWeight: 400 } }, '共 ' + total + ' 张 · 点击展开交付物与验收意见')),
-              editable && reqReady ? h('button', { type: 'button', className: 'ot-btn sm ghost', disabled: anyWork, onClick: function () { setTaskModal({ task: null }) } }, h(Icon, { name: 'plus', size: 12 }), '添加工单') : null
+              editable && reqReady && !autoRun ? h('button', { type: 'button', className: 'ot-btn sm ghost', disabled: anyWork, onClick: function () { setTaskModal({ task: null }) } }, h(Icon, { name: 'plus', size: 12 }), '添加工单') : null
             ),
             taskList,
             modals
@@ -2203,7 +2260,7 @@
               ),
               h('div', { className: 'ot-alert info' },
                 h(Icon, { name: 'spark', size: 14 }),
-                h('span', null, '怎么用：产品经理（DeepSeek Harness）把你的原始需求整理为专业 PRD 并等你确认。Codex（第一总监）负责主拆解、逐单验收与终验；当 Codex 不可用、超时或验收失败时，DeepSeek（备用总监兼后端/算法主力）自动接管，恢复后复杂任务仍优先由第一总监亲自攻坚。CodeBuddy 擅长前端工程实现与代码审查，豆包擅长视觉与文档设计。你可以修改成员的身份、启用/停用、把多位成员加入总监池（产品经理不可设为总监）；修改后建议点一次「测试连通」确认该引擎当前可用。')
+                h('span', null, '怎么用：产品经理（DeepSeek Harness）把你的原始需求整理为专业 PRD；默认全自动交付会在分析完成后自动确认，并依次完成拆解、派单、逐单验收与终验归档，无需逐阶段点击（可在「项目设置」关闭全自动交付，改为手动确认）。Codex（第一总监）负责主拆解、逐单验收与终验；当 Codex 不可用、超时或验收失败时，DeepSeek（备用总监兼后端/算法主力）自动接管，恢复后复杂任务仍优先由第一总监亲自攻坚。CodeBuddy 擅长前端工程实现与代码审查，豆包擅长视觉与文档设计。你可以修改成员的身份、启用/停用、把多位成员加入总监池（产品经理不可设为总监）；修改后建议点一次「测试连通」确认该引擎当前可用。')
               )
             ),
             h('div', { className: 'ot-team-grid' },
@@ -2325,7 +2382,7 @@
             return h(React.Fragment, null, toolbar,
               h('div', { className: 'ot-card' }, h('div', { className: 'ot-empty', style: { padding: '36px 16px' } },
                 h('span', { className: 'ot-empty-ic' }, h(Icon, { name: 'file', size: 32 })), h('b', null, '还没有可验收的项目'),
-                h('span', null, '先在「项目工单」新建项目、拆解并让团队执行；总监逐单验收和最终验收的结果会自动汇总到这里。'),
+                h('span', null, '先在「项目工单」选择已有项目或新建项目并描述需求；全自动交付会完成分析、拆单、执行、逐单验收与终验，结果会自动汇总到这里。'),
                 h('button', { type: 'button', className: 'ot-btn primary sm', onClick: function () { setStore({ tab: 'tasks' }) } }, h(Icon, { name: 'plus', size: 12 }), '去创建项目')
               ))
             )
@@ -2347,7 +2404,7 @@
                 h('div', { className: 'ot-verdict-score' }, fr.score === undefined || fr.score === null ? '—' : String(fr.score)),
                 h('div', { style: { minWidth: 0, flex: 1 } },
                   h('div', { style: { fontSize: '13px', fontWeight: 700, color: frPass ? '#9decdc' : '#ffb6b6' } }, frLabel),
-                  h('div', { className: 'ot-hint', style: { marginTop: '2px' } }, frPass ? '总监确认整体交付满足项目目标，可以归档。' : '需处理完验收意见后，再次提交总监终验。')
+                  h('div', { className: 'ot-hint', style: { marginTop: '2px' } }, frPass ? '总监确认整体交付满足项目目标，可以归档。' : (p.autoRun !== false ? '需处理完工单验收意见并重试；全部通过后全自动交付会继续终验。' : '需处理完验收意见后，再次提交总监终验。'))
                 )
               ),
               fr.reason ? h('pre', { className: 'ot-report-text', style: { marginTop: '9px' } }, fr.reason) : null,
@@ -2362,7 +2419,7 @@
             ) : h('div', { className: 'ot-empty', style: { padding: '18px 8px' } },
               h(Icon, { name: 'shield', size: 26 }),
               h('b', null, frLabel),
-              h('span', null, p.status === 'completed' ? '项目已完成，最终验收记录暂不可用。' : '所有工单通过逐单验收后，到「项目工单」点击「提交总监终验」。最终审计报告会保存在项目目录中。')
+              h('span', null, p.status === 'completed' ? '项目已完成，最终验收记录暂不可用。' : (p.autoRun !== false ? '所有工单逐单验收通过后会自动提交总监终验并归档；最终审计报告会保存在项目目录中。' : '所有工单通过逐单验收后，到「项目工单」点击「提交总监终验」。最终审计报告会保存在项目目录中。'))
             )
           )
           var runs = (p.runs || []).slice().reverse()

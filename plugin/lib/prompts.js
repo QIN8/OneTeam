@@ -481,7 +481,7 @@ function markdownNumbered(value, fallback = '（无）') {
   return value.map((x, i) => (i + 1) + '. ' + oneLine(x)).join('\n')
 }
 
-export function renderRequirementMarkdown({ project, data, version = 1, pm = null, feedbackHistory = [], generatedAt = null, confirmedAt = null }) {
+export function renderRequirementMarkdown({ project, data, version = 1, pm = null, feedbackHistory = [], generatedAt = null, confirmedAt = null, confirmedBy = null }) {
   const d = data || {}
   const author = pm && pm.name ? pm.name + (pm.title ? '（' + pm.title + '）' : '') : (project.requirements?.authorName || 'DeepSeek 产品经理')
   const lines = [
@@ -492,7 +492,7 @@ export function renderRequirementMarkdown({ project, data, version = 1, pm = nul
     '> **版本**：v' + version,
     '> **产品经理**：' + author,
     '> **生成时间**：' + (generatedAt || '—'),
-    '> **确认状态**：' + (confirmedAt ? '客户已确认（' + confirmedAt + '）' : '待客户确认'),
+    '> **确认状态**：' + (confirmedAt ? (confirmedBy === 'auto' ? '全自动推进已确认（' + confirmedAt + '）' : '客户已确认（' + confirmedAt + '）') : '待客户确认'),
     '> **项目**：' + (project.name || '—') + (project.id ? '（' + project.id + '）' : ''),
     '',
     '## 一、客户原始需求',
@@ -582,7 +582,7 @@ export function renderRequirementMarkdown({ project, data, version = 1, pm = nul
     '',
     '## 十一、版本与客户补充记录',
     '',
-    '- v' + version + ' · 初始需求分析' + (generatedAt ? ' · ' + generatedAt : '') + (confirmedAt ? ' · 已获客户确认' : ''),
+    '- v' + version + ' · 初始需求分析' + (generatedAt ? ' · ' + generatedAt : '') + (confirmedAt ? (confirmedBy === 'auto' ? ' · 已自动确认' : ' · 已获客户确认') : ''),
   )
   if (Array.isArray(feedbackHistory) && feedbackHistory.length) {
     for (const h of feedbackHistory) {

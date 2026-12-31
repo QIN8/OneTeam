@@ -86,6 +86,7 @@ export function normalizeRequirementsRecord(raw) {
     finishedAt: typeof raw.finishedAt === 'string' ? raw.finishedAt : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
     confirmedAt: typeof raw.confirmedAt === 'string' ? raw.confirmedAt : null,
+    confirmedBy: raw.confirmedBy === 'auto' ? 'auto' : (raw.confirmedBy === 'customer' ? 'customer' : (raw.confirmedAt ? 'customer' : null)),
     stale: raw.stale === true,
     error: raw.error ? String(raw.error).slice(0, 1200) : null,
     pendingFeedback: typeof raw.pendingFeedback === 'string' ? raw.pendingFeedback.slice(0, 4000) : '',
@@ -120,6 +121,7 @@ export function normalizeState(raw) {
     p.reviewTimeoutSec = Number.isFinite(reviewSec) && reviewSec > 0 ? Math.max(60, Math.min(3600, Math.round(reviewSec))) : defaultReviewSec
     p.budgetUsd = p.budgetUsd === null || p.budgetUsd === undefined || p.budgetUsd === '' ? null : (Number.isFinite(Number(p.budgetUsd)) && Number(p.budgetUsd) > 0 ? Number(p.budgetUsd) : null)
     if (!p.status) p.status = 'draft'
+    p.autoRun = !(p.autoRun === false || p.autoRun === 'false')
     p.requirements = normalizeRequirementsRecord(p.requirements)
   }
   return {
@@ -137,6 +139,9 @@ export class OneTeamStore {
     this.file = file
     this.state = null
     this._writeChain = Promise.resolve()
+    this.interruptedAutoIds = new Set()
+    this.interruptedRequirementIds = new Set()
+    this.interruptedPlanIds = new Set()
   }
 
   async load() {
@@ -184,20 +189,26 @@ export class OneTeamStore {
     for (const p of this.state.projects) {
       let touched = false
       if (p.status === 'running' || p.status === 'finalizing') {
+        if (p.autoRun !== false) this.interruptedAutoIds.add(p.id)
         p.status = 'paused'
         touched = true
-        this._addEvent(p, 'system', '宿主重启：项目已暂停', '上次运行被中断。未完成任务保留，可点击“继续执行”恢复；运行中的阶段需由调度器重新派发。', 'warning')
+        this._addEvent(p, 'system', '宿主重启：项目已暂停', p.autoRun !== false
+          ? '上次运行被中断。未完成任务保留，全自动项目会在插件加载后自动继续执行。'
+          : '上次运行被中断。未完成任务保留，可点击“继续执行”恢复；运行中的阶段需由调度器重新派发。', 'warning')
       }
       if (p.plan && p.plan.status === 'running') {
+        if (p.autoRun !== false) this.interruptedPlanIds.add(p.id)
         p.plan.status = 'failed'
         p.plan.error = '宿主重启，拆解被中断'
         touched = true
         this._addEvent(p, 'system', '拆解被中断', p.plan.error, 'warning')
       }
       if (p.requirements && p.requirements.status === 'running') {
+        if (p.autoRun !== false) this.interruptedRequirementIds.add(p.id)
         p.requirements.status = 'failed'
         p.requirements.error = '宿主重启，需求分析被中断'
         p.requirements.confirmedAt = null
+        p.requirements.confirmedBy = null
         p.requirements.finishedAt = nowIso()
         p.requirements.updatedAt = nowIso()
         touched = true
