@@ -14,6 +14,31 @@ function envMs(name, fallback) {
   return Number.isFinite(n) && n >= 10_000 && n <= 7_200_000 ? Math.round(n) : fallback
 }
 
+// Model/provider ids come from local CLI catalogs or DSH's LLM registry. They
+// end up as argv for shell-based spawn, so accept only a strict unprefixed
+// identifier alphabet before they ever reach a command line.
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,199}$/
+const MODEL_CACHE_TTL_MS = 60_000
+
+function validModelId(value) {
+  return typeof value === 'string' && MODEL_ID_RE.test(value)
+}
+
+function selectedModel(agent) {
+  const model = typeof agent.model === 'string' ? agent.model.trim() : ''
+  const llmProvider = agent.provider === 'dsh' && typeof agent.llmProvider === 'string' ? agent.llmProvider.trim() : ''
+  if (model && !validModelId(model)) throw providerError('INVALID_MODEL', '模型 ID 含有不支持的字符：' + truncate(model, 80))
+  if (llmProvider && !validModelId(llmProvider)) throw providerError('INVALID_MODEL', 'DSH 模型提供方 ID 含有不支持的字符：' + truncate(llmProvider, 80))
+  return { model, llmProvider }
+}
+
+const CODEBUDDY_FALLBACK_MODELS = [
+  'hy4std', 'hy4.1-flash', 'hy4.1-flash-paid', 'minimax-m4', 'qwen4-max', 'minimax-m4-highspeed',
+  'deepseek-v4.1-flash', 'deepseek-v4.1-flash-paid', 'glm-5.3-flash', 'glm-5.3-flash-paid',
+  'kimi-k3.2-flash', 'glm-5.4', 'glm-5.3', 'minimax-m3.1-flash', 'kimi-k3.1-pro', 'kimi-k3-1',
+  'kimi-k2.8-preview', 'deepseek-v4-pro', 'step-5', 'mimo-v2.6-pro',
+]
+
 // 每个阶段都有硬超时，防止一个 Agent 卡死拖垮整条流水线。
 // 可通过环境变量整体调高/调低（毫秒）；单个项目的验收预算可在项目设置里用 reviewTimeoutSec 覆盖。
 const STAGE_TIMEOUTS = {
@@ -295,6 +320,7 @@ export class ProviderHub {
     this.ctx = ctx
     this.logger = logger
     this._cliCache = new Map()
+    this._modelCache = new Map()
   }
 
   _pathDirs() {
@@ -384,6 +410,217 @@ export class ProviderHub {
     return { PATH: dirs.join(path.delimiter), Path: dirs.join(path.delimiter) }
   }
 
+  // ----------------------------------------------------------- model catalog
+  // Every list below comes from the engine's own configuration / CLI / DSH
+  // registry. Nothing is hard-coded except a clearly-marked CodeBuddy fallback
+  // used only if its --help wording cannot be parsed.
+  _readCodexConfig() {
+    const file = path.join(homeDir(), '.codex', 'config.toml')
+    let text = ''
+    try { text = fs.readFileSync(file, 'utf8') } catch { return { file, model: '', catalogPath: '' } }
+    const read = (name) => {
+      const re = new RegExp('^\\s*' + name + '\\s*=\\s*(.+?)\\s*$', 'm')
+      const m = re.exec(text)
+      if (!m) return ''
+      const raw = m[1].trim()
+      if (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2) return raw.slice(1, -1)
+      if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+        try { return JSON.parse(raw) } catch { return raw.slice(1, -1) }
+      }
+      return raw.replace(/\s+#.*$/, '').trim()
+    }
+    return { file, model: read('model'), catalogPath: read('model_catalog_json') }
+  }
+
+  async _listCodexModels() {
+    const cfg = this._readCodexConfig()
+    const models = []
+    let warning = ''
+    let source = 'codex · config.toml'
+    const defaultModel = validModelId(cfg.model) ? cfg.model : 'gpt-6.3-astra'
+    if (cfg.catalogPath) {
+      let catalogFile = cfg.catalogPath
+      if (!path.isAbsolute(catalogFile)) catalogFile = path.resolve(path.dirname(cfg.file), catalogFile)
+      try {
+        const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'))
+        const list = Array.isArray(catalog?.models) ? catalog.models : []
+        for (const m of list) {
+          const id = typeof m?.slug === 'string' ? m.slug : m?.id
+          if (!validModelId(id) || models.some((x) => x.id === id)) continue
+          models.push({
+            id,
+            name: typeof m.display_name === 'string' && m.display_name.trim() ? m.display_name.trim() : id,
+            description: typeof m.description === 'string' ? m.description : '',
+            efforts: Array.isArray(m.supported_reasoning_levels)
+              ? m.supported_reasoning_levels.map((x) => typeof x === 'string' ? x : x?.effort).filter(Boolean)
+              : [],
+            defaultEffort: typeof m.default_reasoning_level === 'string' ? m.default_reasoning_level : '',
+            isDefault: id === defaultModel,
+          })
+        }
+        source = 'codex · model_catalog_json'
+        if (!models.length) warning = 'Codex 模型目录为空：' + catalogFile
+      } catch (err) {
+        warning = '无法读取 Codex 模型目录：' + (err?.message || String(err))
+      }
+    }
+    // Keep the configured default selectable even when the catalog is partial.
+    if (defaultModel && !models.some((m) => m.id === defaultModel)) {
+      models.unshift({
+        id: defaultModel, name: defaultModel, description: 'Codex 当前配置的默认模型',
+        efforts: [], defaultEffort: '', isDefault: true,
+      })
+    }
+    return { models, defaultModel, source, ...(warning ? { warning } : {}) }
+  }
+
+  async _listCodebuddyModels() {
+    const executable = this.resolveCli('codebuddy')
+    if (!executable) return { models: [], defaultModel: '', source: '', warning: '未找到 codebuddy 命令，无法读取模型目录' }
+    const run = await runCommand({
+      executable, args: ['--help'], prompt: '', cwd: homeDir(),
+      env: this._childEnv(executable), timeoutMs: 20_000,
+    })
+    if (run.spawnError) return { models: [], defaultModel: '', source: '', warning: '无法运行 codebuddy --help：' + run.spawnError }
+    if (run.timedOut) return { models: [], defaultModel: '', source: '', warning: 'codebuddy --help 读取模型目录超时' }
+    const output = String(run.stdout || '') + '\n' + String(run.stderr || '')
+    const matched = /Currently supported:\s*\(([^)]+)\)/i.exec(output)
+    let ids = matched ? matched[1].split(',').map((x) => x.trim()).filter(validModelId) : []
+    let warning = ''
+    let source = 'codebuddy · --help'
+    if (!ids.length) {
+      ids = CODEBUDDY_FALLBACK_MODELS.filter(validModelId)
+      source = 'codebuddy · v2.192.0 fallback'
+      warning = '未能从 codebuddy --help 解析模型目录，已使用内置目录（v2.192.0 实测）'
+      if (run.exitCode !== 0) warning += '；--help 退出码 ' + run.exitCode
+    }
+    return {
+      models: ids.map((id) => ({ id, name: id })),
+      defaultModel: '', source, ...(warning ? { warning } : {}),
+    }
+  }
+
+  async _listDoubaoModels() {
+    const executable = this.resolveCli('doubao')
+    if (!executable) return { models: [], defaultModel: '', source: '', warning: '未找到 doubao 命令，无法读取模型目录' }
+    const run = await runCommand({
+      executable, args: ['model', 'list', '--json'], prompt: '', cwd: homeDir(),
+      env: this._childEnv(executable), timeoutMs: 30_000,
+    })
+    if (run.spawnError) return { models: [], defaultModel: '', source: '', warning: '无法运行 doubao model list：' + run.spawnError }
+    if (run.timedOut) return { models: [], defaultModel: '', source: '', warning: '豆包模型目录读取超时' }
+    if (run.exitCode !== 0) {
+      const tail = String(run.stderr || '').trim().slice(-400)
+      return { models: [], defaultModel: '', source: '', warning: '豆包模型目录读取失败（退出码 ' + run.exitCode + '）' + (tail ? '：' + tail : '') }
+    }
+    let parsed
+    try { parsed = JSON.parse(String(run.stdout || '').trim()) } catch { parsed = extractJsonValue(run.stdout, 'object') }
+    if (!parsed || typeof parsed !== 'object') return { models: [], defaultModel: '', source: '', warning: '豆包模型目录不是有效 JSON' }
+    const list = Array.isArray(parsed?.result?.models) ? parsed.result.models : (Array.isArray(parsed?.models) ? parsed.models : [])
+    const models = []
+    for (const m of list) {
+      if (!m || typeof m !== 'object') continue
+      const rawId = m.id ?? m.model ?? m.value
+      const id = typeof rawId === 'number' ? String(rawId) : (typeof rawId === 'string' ? rawId.trim() : '')
+      if (!validModelId(id) || models.some((x) => x.id === id)) continue
+      const name = [m.name, m.label, m.display_name].find((x) => typeof x === 'string' && x.trim()) || id
+      const efforts = Array.isArray(m.efforts)
+        ? m.efforts.map((x) => typeof x === 'string' ? x : (x?.id || x?.effort || x?.name || '')).filter(Boolean)
+        : []
+      models.push({
+        id, name: String(name).trim(), description: typeof m.description === 'string' ? m.description : '',
+        efforts, defaultEffort: typeof m.default_effort === 'string' ? m.default_effort : '',
+        isDefault: m.is_default === true,
+      })
+    }
+    if (!models.length) return { models, defaultModel: '', source: 'doubao · model list --json', warning: '豆包 CLI 未返回任何可选模型' }
+    const defaultModel = models.find((m) => m.isDefault)?.id || models[0].id
+    return { models, defaultModel, source: 'doubao · model list --json' }
+  }
+
+  async _listDshModels() {
+    let llm = null
+    try { llm = typeof this.ctx.get === 'function' ? this.ctx.get('llm') : this.ctx.llm } catch { /* unavailable */ }
+    if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+      return { models: [], defaultModel: '', defaultProvider: '', source: '', warning: 'DSH llm 服务不可用，无法读取可用模型' }
+    }
+    let providers = []
+    try { providers = (await llm.listProviders()) || [] } catch (err) {
+      return { models: [], defaultModel: '', defaultProvider: '', source: '', warning: 'DSH 无法枚举模型提供方：' + (err?.message || String(err)) }
+    }
+    if (!Array.isArray(providers)) providers = []
+    const models = []
+    const warnings = []
+    for (const rawP of providers) {
+      const rawId = typeof rawP === 'string' ? rawP : rawP?.id
+      const pid = rawId === undefined || rawId === null ? '' : String(rawId)
+      if (!validModelId(pid)) continue
+      const providerName = typeof rawP === 'object' && rawP
+        ? (rawP.name || rawP.displayName || rawP.label || pid)
+        : pid
+      try {
+        const list = await llm.listModels(pid)
+        if (!Array.isArray(list)) { warnings.push(providerName + ' 未返回模型数组'); continue }
+        for (const m of list) {
+          if (!m || typeof m.id !== 'string' || !validModelId(m.id)) continue
+          if (m.provider && m.provider !== pid) continue
+          if (models.some((x) => x.provider === pid && x.id === m.id)) continue
+          models.push({
+            id: m.id,
+            name: typeof m.name === 'string' && m.name.trim() ? m.name.trim() : m.id,
+            provider: pid,
+            providerName: String(providerName),
+            description: typeof m.description === 'string' ? m.description : '',
+            badge: m.badge && typeof m.badge === 'object' && typeof m.badge.text === 'string' ? m.badge.text : '',
+          })
+        }
+      } catch (err) {
+        warnings.push(providerName + '：' + (err?.message || String(err)))
+      }
+    }
+    let defaultProvider = ''
+    let defaultModel = ''
+    try {
+      const parent = this.findParentAgent()
+      const cur = parent?.model?.current?.()
+      if (cur && typeof cur === 'object') {
+        defaultProvider = typeof cur.provider === 'string' ? cur.provider : ''
+        defaultModel = typeof cur.model === 'string' ? cur.model : ''
+      }
+    } catch { /* parent route unavailable: auto still inherits at run time */ }
+    for (const m of models) {
+      if (m.provider === defaultProvider && m.id === defaultModel) m.isDefault = true
+    }
+    if (!models.length && !warnings.length) warnings.push('未获取到可用模型')
+    return {
+      models, defaultModel, defaultProvider, source: 'DSH · llm.listModels',
+      ...(warnings.length ? { warning: warnings.join('；') } : {}),
+    }
+  }
+
+  async listModels(agent) {
+    const provider = agent?.provider
+    if (!['codex', 'codebuddy', 'doubao', 'dsh'].includes(provider)) {
+      throw providerError('PROVIDER_UNAVAILABLE', '不支持的模型目录来源：' + (provider || '未知'))
+    }
+    const cached = this._modelCache.get(provider)
+    if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) return cached.value
+    let value
+    try {
+      if (provider === 'codex') value = await this._listCodexModels()
+      else if (provider === 'codebuddy') value = await this._listCodebuddyModels()
+      else if (provider === 'doubao') value = await this._listDoubaoModels()
+      else value = await this._listDshModels()
+    } catch (err) {
+      value = { models: [], defaultModel: '', source: '', warning: err?.message || String(err) }
+    }
+    // Never cache a partial/failed probe, so a fixed CLI or config is picked up
+    // on the next click.
+    if (!value.warning) this._modelCache.set(provider, { at: Date.now(), value })
+    else this._modelCache.delete(provider)
+    return value
+  }
+
   async probe(agent) {
     const started = Date.now()
     const res = await this.run(agent, {
@@ -398,6 +635,7 @@ export class ProviderHub {
       latencyMs: Date.now() - started,
       output: truncate(res.text, 200),
       usage: res.usage,
+      model: res.meta?.model || agent.model || '',
     }
   }
 
@@ -412,17 +650,23 @@ export class ProviderHub {
     if (!command) throw providerError('PROVIDER_UNAVAILABLE', '不支持的 provider：' + agent.provider)
     const executable = this.resolveCli(command)
     if (!executable) throw providerError('CLI_NOT_FOUND', '未找到 ' + command + ' 命令，请确认已安装并在 PATH 中')
+    const chosen = selectedModel(agent)
+    let modelUsed = ''
     let args
     if (agent.provider === 'codex') {
+      modelUsed = chosen.model || process.env.ONETEAM_CODEX_MODEL || 'gpt-6.3-astra'
+      if (!validModelId(modelUsed)) throw providerError('INVALID_MODEL', 'Codex 模型 ID 含有不支持的字符')
       // The working directory is passed to spawn as cwd, so paths with spaces
       // never go through the shell.
-      args = ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '-m', process.env.ONETEAM_CODEX_MODEL || 'gpt-6.3-astra']
+      args = ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '-m', modelUsed]
       if (kind !== 'probe') args.push('--dangerously-bypass-approvals-and-sandbox')
     } else if (agent.provider === 'codebuddy') {
       args = ['-p', '--output-format', 'json', '--max-turns', String(Math.max(1, Number(maxTurns) || 10)), '--no-session-persistence']
+      if (chosen.model) { args.push('--model', chosen.model); modelUsed = chosen.model }
       if (kind !== 'probe') args.push('--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions')
     } else {
       args = ['-p', '-', '--output-format', 'json', '--permission-mode', kind === 'probe' ? 'ask_always' : 'always_allow']
+      if (chosen.model) { args.push('--model', chosen.model); modelUsed = chosen.model }
     }
     const timeout = timeoutMs || STAGE_TIMEOUTS[kind] || STAGE_TIMEOUTS.work
     const run = await runCommand({ executable, args, prompt, cwd, env: this._childEnv(executable), timeoutMs: timeout, signal })
@@ -447,7 +691,7 @@ export class ProviderHub {
       stopReason: parsed.stopReason,
       usage: parsed.usage,
       raw,
-      meta: { ...parsed.meta, elapsedMs: run.elapsedMs, exitCode: run.exitCode },
+      meta: { ...parsed.meta, elapsedMs: run.elapsedMs, exitCode: run.exitCode, model: modelUsed || null, llmProvider: null },
     }
   }
 
@@ -470,6 +714,11 @@ export class ProviderHub {
     if (!sub || typeof sub.startActivation !== 'function') throw providerError('PROVIDER_UNAVAILABLE', 'DSH subagents 服务不可用')
     const parent = this.findParentAgent()
     if (!parent) throw providerError('NO_PARENT', 'DSH 需要一个活跃的父会话才能创建子 Agent；请先在 DSH 打开任意会话后重试')
+    const chosen = selectedModel(agent)
+    // DSH routes models by (provider, model); a model id alone is not a route.
+    const agentOptions = chosen.model && chosen.llmProvider
+      ? { agentOptions: { provider: chosen.llmProvider, model: chosen.model } }
+      : {}
     const timeout = timeoutMs || STAGE_TIMEOUTS[kind] || STAGE_TIMEOUTS.work
     const ac = new AbortController()
     let timedOut = false
@@ -496,6 +745,7 @@ export class ProviderHub {
             delivery: 'caller',
             cwd,
             signal: ac.signal,
+            ...agentOptions,
           }),
           abortPromise(ac.signal),
         ])
@@ -535,7 +785,10 @@ export class ProviderHub {
         stopReason: 'completed',
         usage,
         raw: { stdout: truncate(text, 100_000), stderr: '', childId: childId || null, outputBlocks: output.length },
-        meta: { childId: childId || null, elapsedMs: Date.now() - started, kind },
+        meta: {
+          childId: childId || null, elapsedMs: Date.now() - started, kind,
+          model: chosen.model || null, llmProvider: chosen.llmProvider || null,
+        },
       }
     } finally {
       clearTimeout(timer)

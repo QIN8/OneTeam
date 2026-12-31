@@ -43,6 +43,22 @@ function pickPatch(value, keys) {
   return out
 }
 
+function bridgeTokenMatches(headers, expected) {
+  if (!headers || typeof headers !== 'object') return false
+  let presented
+  if (typeof headers.get === 'function') presented = headers.get('x-oneteam-token')
+  else {
+    presented = headers['x-oneteam-token']
+    if (presented === undefined) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'x-oneteam-token') { presented = headers[key]; break }
+      }
+    }
+  }
+  if (typeof presented !== 'string' || presented.length !== expected.length) return false
+  try { return crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(expected)) } catch { return false }
+}
+
 async function dispatch(mgr, input) {
   const action = String(input.action || '')
   const p = isPlainObject(input.payload) ? { ...input, ...input.payload } : input
@@ -51,7 +67,9 @@ async function dispatch(mgr, input) {
     case 'ping':
       return { pong: true, at: nowIso() }
     case 'saveAgent':
-      return await mgr.updateAgent(p.agentId || p.id, p.patch || pickPatch(p, ['name', 'title', 'department', 'expertise', 'persona', 'enabled', 'isDirector']))
+      return await mgr.updateAgent(p.agentId || p.id, p.patch || pickPatch(p, ['name', 'title', 'department', 'expertise', 'persona', 'enabled', 'isDirector', 'model', 'llmProvider']))
+    case 'listAgentModels':
+      return await mgr.listAgentModels(p.agentId || p.id)
     case 'resetAgents':
       return await mgr.resetAgents()
     case 'probeAgent':
@@ -121,9 +139,11 @@ export default {
     ctx.inject(['webServer'], (child) => {
       child.effect(() => {
         // Local bridge discovery for external MCP clients (CodeBuddy / WorkBuddy).
-        // The route is admitted without the DSH session token, but the handler
-        // itself demands either a same-origin browser request or this per-process
-        // bridge token, so other local processes cannot drive OneTeam blindly.
+        // Browser/desktop UI callers go through DSH's native `required` policy:
+        // the Host's own Host/Origin fence and session authentication admit them.
+        // Electron's dsh-app:// gateway strips Origin when forwarding to the local
+        // Host, so plugin code must not require that header from the UI.
+        // Only a valid per-process bridge token selects the `anonymous` policy.
         const bridgeToken = crypto.randomBytes(24).toString('hex')
         const bridgeFile = path.join(stateDir, 'bridge.json')
         let origin = ''
@@ -140,7 +160,7 @@ export default {
         const offRoute = child.webServer.register({
         kind: 'exact',
         path: ROUTE,
-        auth: 'anonymous',
+        auth: (request) => bridgeTokenMatches(request?.headers, bridgeToken) ? 'anonymous' : 'required',
         handler: async (req, res) => {
           const send = (status, payload) => {
             if (res.writableEnded) return
@@ -151,21 +171,8 @@ export default {
             res.end(JSON.stringify(payload))
           }
           try {
-            // Two admitted callers: the DSH web client (same-origin browser)
-            // and a local MCP bridge presenting x-oneteam-token.
-            let admitted = false
-            const presented = req.headers?.['x-oneteam-token']
-            if (typeof presented === 'string' && presented.length === bridgeToken.length) {
-              try { admitted = crypto.timingSafeEqual(Buffer.from(presented), Buffer.from(bridgeToken)) } catch { admitted = false }
-            }
-            const origin = req.headers?.origin
-            if (!admitted && typeof origin === 'string' && origin !== '') {
-              try { admitted = new URL(origin).host === req.headers.host } catch { admitted = false }
-            }
-            if (!admitted) {
-              send(403, { ok: false, error: { code: 'CROSS_ORIGIN', message: 'cross-origin request refused' } })
-              return
-            }
+            // Admission already happened in the Host: native session auth for
+            // the web/desktop UI, or the bridge token for external MCP clients.
             if (req.method === 'GET') {
               send(200, { ok: true, service: 'dsh-oneteam', route: ROUTE, ready: !!manager, home: homeDir() })
               return

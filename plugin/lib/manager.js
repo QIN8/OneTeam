@@ -32,6 +32,7 @@ const bad = (code, message, status = 400) => new ManagerError(code, message, sta
 const abortedError = (message = '已取消') => Object.assign(new Error(message), { code: 'ABORTED' })
 
 const ACTIVE_TASK_STATUSES = new Set(['running', 'reviewing', 'reworking'])
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,199}$/
 
 function splitExpertise(value) {
   const raw = Array.isArray(value) ? value : String(value ?? '').split(/[,，、\n|;；]+/)
@@ -394,6 +395,56 @@ export class OneTeamManager {
       if (!v) throw bad('INVALID_PERSONA', '工作准则不能为空')
       next.persona = v.slice(0, 4000)
     }
+    // ---- per-agent model selection -------------------------------------
+    // `model` is the selected model id ('' = provider default / inherit).
+    // `llmProvider` is only meaningful for DSH, whose model routes are the
+    // pair (llm provider, model). External CLIs take just `--model`.
+    if ('model' in patch) {
+      const v = patch.model === null || patch.model === undefined ? '' : String(patch.model).trim()
+      if (v.length > 200) throw bad('INVALID_MODEL', '模型 ID 过长')
+      if (v && !MODEL_ID_RE.test(v)) throw bad('INVALID_MODEL', '模型 ID 含有不支持的字符，请从模型目录中选择')
+      next.model = v
+    }
+    if ('llmProvider' in patch && agent.provider === 'dsh') {
+      const v = patch.llmProvider === null || patch.llmProvider === undefined ? '' : String(patch.llmProvider).trim()
+      if (v.length > 100) throw bad('INVALID_MODEL', 'DSH 模型提供方 ID 过长')
+      if (v && !MODEL_ID_RE.test(v)) throw bad('INVALID_MODEL', 'DSH 模型提供方 ID 含有不支持的字符')
+      next.llmProvider = v
+    }
+    if (agent.provider !== 'dsh') next.llmProvider = ''
+    if (agent.provider === 'dsh' && !next.model) next.llmProvider = ''
+    const modelTouched = 'model' in patch
+    const providerTouched = 'llmProvider' in patch && agent.provider === 'dsh'
+    const selectionTouched = modelTouched || providerTouched
+    // Validate against the live catalog when it is complete. If discovery
+    // itself failed (offline CLI / partial warning), keep the selection
+    // editable rather than blocking configuration changes.
+    let info = null
+    let usableCatalog = false
+    if (selectionTouched && next.model) {
+      try { info = await this.providers.listModels(agent) } catch { info = null }
+      usableCatalog = !!(info && !info.warning && Array.isArray(info.models) && info.models.length)
+    }
+    if (agent.provider === 'dsh' && next.model && selectionTouched) {
+      // API/MCP callers may send only `model` (even when the previous agent
+      // had another provider selected). Resolve the provider from the current
+      // catalog: exactly one match is filled in; several matches keep an
+      // already-valid provider or demand an explicit one; unknown ids fall
+      // through to the MODEL_UNSUPPORTED error below.
+      if (modelTouched && !providerTouched && usableCatalog) {
+        const matches = [...new Set(info.models.filter((m) => m && m.id === next.model && typeof m.provider === 'string').map((m) => m.provider))]
+        if (matches.length === 1) next.llmProvider = matches[0]
+        else if (matches.length > 1 && !matches.includes(next.llmProvider)) next.llmProvider = ''
+      }
+      if (!next.llmProvider) throw bad('MODEL_PROVIDER_REQUIRED', 'DSH 模型必须同时指定模型提供方（llmProvider）；请从模型目录中选择')
+    }
+    if (usableCatalog && selectionTouched) {
+      const found = info.models.some((m) => m && m.id === next.model && (agent.provider !== 'dsh' || m.provider === next.llmProvider))
+      if (!found) {
+        const target = agent.provider === 'dsh' ? next.llmProvider + ' / ' + next.model : next.model
+        throw bad('MODEL_UNSUPPORTED', '模型 ' + target + ' 不在当前引擎的可用目录中，请重新选择')
+      }
+    }
     let desiredEnabled = 'enabled' in patch ? patch.enabled !== false : agent.enabled !== false
     let desiredDirector = 'isDirector' in patch ? patch.isDirector === true : agent.isDirector === true
     if (agent.isProductManager) desiredDirector = false
@@ -428,6 +479,28 @@ export class OneTeamManager {
     return { agent: clone(next) }
   }
 
+  async listAgentModels(agentId) {
+    const agent = this.state.agents.find((a) => a.id === agentId)
+    if (!agent) throw bad('AGENT_NOT_FOUND', 'Agent 不存在', 404)
+    let info
+    try {
+      info = await this.providers.listModels(agent)
+    } catch (err) {
+      throw bad(err?.code || 'MODEL_LIST_FAILED', err?.message || String(err))
+    }
+    return {
+      agentId: agent.id,
+      provider: agent.provider,
+      model: agent.model || '',
+      llmProvider: agent.llmProvider || '',
+      models: Array.isArray(info?.models) ? info.models : [],
+      defaultModel: info?.defaultModel || '',
+      defaultProvider: info?.defaultProvider || '',
+      source: info?.source || '',
+      warning: info?.warning || '',
+    }
+  }
+
   async resetAgents() {
     if (this.state.projects.some((p) => p.runs.some((r) => r.status === 'running')) || [...this._active.values()].some((s) => s.size) || this._analyzingRequirements.size) {
       throw bad('AGENTS_BUSY', '有正在执行的任务，暂时不能重置身份')
@@ -445,7 +518,7 @@ export class OneTeamManager {
     try {
       const res = await this.providers.probe(agent)
       this._clearDirectorFailure(agentId)
-      return { agentId, provider: agent.provider, ...res }
+      return { agentId, provider: agent.provider, model: agent.model || '', llmProvider: agent.llmProvider || '', ...res }
     } catch (err) {
       if (agent.isDirector) this._markDirectorFailure(agent, err)
       throw bad(err.code || 'PROBE_FAILED', err.message || String(err))

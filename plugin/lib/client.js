@@ -173,7 +173,7 @@
           if (/^[\x00-\x7f]+$/.test(s)) return s.slice(0, 2).toUpperCase()
           return s.slice(0, 1)
         }
-        var PROVIDER_LABEL = { codex: 'Codex CLI · GPT-6.3', codebuddy: 'CodeBuddy CLI', doubao: '豆包 CLI', dsh: 'DeepSeek Harness', pm: 'DeepSeek Harness · 产品经理' }
+        var PROVIDER_LABEL = { codex: 'Codex CLI', codebuddy: 'CodeBuddy CLI', doubao: '豆包 CLI', dsh: 'DeepSeek Harness', pm: 'DeepSeek Harness · 产品经理' }
         function directorRankOf(a) { return a && a.isDirector ? (Number(a.directorRank) || 1) : 0 }
         function directorLabel(a) { var r = directorRankOf(a); return r === 1 ? '第一总监' : r === 2 ? '备用总监' : '项目总监' }
         function DirectorPill(props) {
@@ -1096,7 +1096,7 @@
                   a.enabled === false ? h(Pill, { tone: 'muted' }, '已停用') : null
                 ),
                 h('div', { className: 'ot-detail-role' },
-                  (a.title || '团队成员') + (a.department ? ' · ' + a.department : '') + ' · 引擎：' + (PROVIDER_LABEL[a.provider] || a.provider)
+                  (a.title || '团队成员') + (a.department ? ' · ' + a.department : '') + ' · 引擎：' + (PROVIDER_LABEL[a.provider] || a.provider) + ' · 模型：' + (a.model ? ((a.provider === 'dsh' && a.llmProvider ? a.llmProvider + ' / ' : '') + a.model) : '自动')
                 )
               ),
               a.isDirector ? h(Pill, { tone: 'muted' }, directorRankOf(a) === 1 ? '第一总监 · 仅复杂攻坚时亲自执行' : '备用总监 · 兜底拆解 / 验收 / 终审') : null,
@@ -1897,20 +1897,50 @@
         function AgentModal(props) {
           var s = useStore()
           var existing = props.agent
+          var mstate = React.useState({ loading: true, error: '', data: null })
+          var ml = mstate[0], setMl = mstate[1]
           var fs = React.useState(function () {
             return {
               name: existing.name || '', title: existing.title || '', department: existing.department || '',
               expertise: (existing.expertise || []).join('、'), persona: existing.persona || '',
               enabled: existing.enabled !== false, isDirector: !!existing.isDirector,
+              model: existing.model || '', llmProvider: existing.llmProvider || '',
             }
           })
           var f = fs[0], setF = fs[1]
           var busy = !!s.busy['agent-save']
+          React.useEffect(function () {
+            var alive = true
+            setMl({ loading: true, error: '', data: null })
+            request('listAgentModels', { agentId: existing.id }).then(function (r) {
+              if (!alive) return
+              setMl({ loading: false, error: '', data: r || null })
+            }).catch(function (err) {
+              if (!alive) return
+              setMl({ loading: false, error: (err && err.message) ? err.message : String(err), data: null })
+            })
+            return function () { alive = false }
+          }, [existing.id])
           function set(k, v) {
             setF(function (prev) {
               var n = Object.assign({}, prev)
               n[k] = v
               if (k === 'isDirector' && v) n.enabled = true
+              return n
+            })
+          }
+          function setModelValue(value) {
+            setF(function (prev) {
+              var n = Object.assign({}, prev)
+              if (!value) { n.model = ''; n.llmProvider = ''; return n }
+              if (existing.provider === 'dsh') {
+                var at = value.indexOf('::')
+                n.llmProvider = at >= 0 ? value.slice(0, at) : ''
+                n.model = at >= 0 ? value.slice(at + 2) : value
+              } else {
+                n.model = value
+                n.llmProvider = ''
+              }
               return n
             })
           }
@@ -1926,18 +1956,63 @@
             var patch = {
               name: name, title: title, department: String(f.department || '').trim(), expertise: expertise,
               persona: persona, enabled: !!f.enabled, isDirector: existing.isProductManager ? false : !!f.isDirector,
+              model: String(f.model || '').trim(), llmProvider: existing.provider === 'dsh' ? String(f.llmProvider || '').trim() : '',
             }
-            act('agent-save', 'saveAgent', { agentId: existing.id, patch: patch }, existing.name + ' 的身份已更新').then(function (r) { if (r) props.onClose() })
+            act('agent-save', 'saveAgent', { agentId: existing.id, patch: patch }, existing.name + ' 的配置已更新').then(function (r) { if (r) props.onClose() })
+          }
+          var md = ml.data || {}
+          var models = Array.isArray(md.models) ? md.models : []
+          var isDsh = existing.provider === 'dsh'
+          var curValue = isDsh ? (f.model ? (String(f.llmProvider || '') + '::' + f.model) : '') : (f.model || '')
+          var hasCurrent = models.some(function (m) { return m && m.id === f.model && (!isDsh || m.provider === f.llmProvider) })
+          var modelOptions = []
+          var autoLabel = '自动（引擎默认模型）'
+          if (existing.provider === 'codex') autoLabel = '默认（' + (md.defaultModel || 'gpt-6.3-astra') + '）'
+          else if (isDsh) {
+            autoLabel = '自动（跟随当前默认路由）'
+            if (md.defaultProvider && md.defaultModel) autoLabel += ' · ' + md.defaultProvider + ' / ' + md.defaultModel
+          } else if (md.defaultModel) autoLabel = '自动（引擎默认 · ' + md.defaultModel + '）'
+          modelOptions.push(h('option', { key: '__auto__', value: '' }, autoLabel))
+          if (isDsh) {
+            var groupOrder = []
+            var groupMap = {}
+            models.forEach(function (m) {
+              var pid = String(m.provider || '')
+              if (!groupMap[pid]) { groupMap[pid] = { pid: pid, name: m.providerName || pid, items: [] }; groupOrder.push(pid) }
+              groupMap[pid].items.push(m)
+            })
+            groupOrder.forEach(function (pid) {
+              var g = groupMap[pid]
+              modelOptions.push(h('optgroup', { key: 'g-' + pid, label: g.name + ' (' + pid + ')' },
+                g.items.map(function (m) {
+                  var text = (m.name || m.id) + (m.name && m.name !== m.id ? ' (' + m.id + ')' : '')
+                  if (m.badge) text += ' · ' + m.badge
+                  if (m.isDefault) text += ' · 当前默认'
+                  return h('option', { key: 'm-' + pid + '-' + m.id, value: pid + '::' + m.id }, text)
+                })
+              ))
+            })
+          } else {
+            models.forEach(function (m) {
+              var text = m.name || m.id
+              if (m.name && m.name !== m.id) text += ' (' + m.id + ')'
+              if (m.isDefault) text += ' · 默认'
+              modelOptions.push(h('option', { key: 'm-' + m.id, value: m.id }, text))
+            })
+          }
+          if (f.model && !hasCurrent) {
+            modelOptions.push(h('option', { key: '__saved__', value: curValue },
+              (isDsh && f.llmProvider ? f.llmProvider + ' / ' : '') + f.model + '（当前已保存 · 未在目录中发现）'))
           }
           return h(Modal, {
-            title: '编辑身份 · ' + existing.name,
-            sub: '身份即路由依据：职位、擅长领域与工作准则都会影响总监如何派单，以及该 Agent 如何执行与自检。',
+            title: '编辑身份与模型 · ' + existing.name,
+            sub: '身份即路由依据：职位、擅长领域与工作准则都会影响总监如何派单，以及该 Agent 如何执行与自检；模型可以按任务需要单独自选。',
             icon: 'users', wide: true, onClose: props.onClose, busy: busy,
           },
             h('form', { onSubmit: submit },
               h('div', { className: 'ot-alert info', style: { marginBottom: '11px' } },
                 h(Icon, { name: 'shield', size: 14 }),
-                h('span', null, '底层引擎固定为 ' + (PROVIDER_LABEL[existing.provider] || existing.provider) + (existing.isProductManager ? '；产品经理是独立的逻辑角色，负责对接客户、需求分析与产出 PRD，不承接普通执行工单，也不可设为项目总监。' : '；这里修改的是组织身份（显示名、职位、部门、擅长领域、工作准则、启用状态与总监归属）。'))
+                h('span', null, '底层引擎固定为 ' + (PROVIDER_LABEL[existing.provider] || existing.provider) + '，模型可在下方自选（列表来自该引擎自己的配置 / CLI / 注册表）。' + (existing.isProductManager ? '产品经理是独立的逻辑角色，负责对接客户、需求分析与产出 PRD，不承接普通执行工单，也不可设为项目总监。' : '这里还可修改组织身份（显示名、职位、部门、擅长领域、工作准则、启用状态与总监归属）。'))
               ),
               h('div', { className: 'ot-form-grid' },
                 h(Field, { label: '显示名', required: true },
@@ -1948,6 +2023,15 @@
                 ),
                 h(Field, { label: '部门', hint: '用于监管面板展示，例如：研发部 / 设计部 / 项目管理办公室' },
                   h('input', { className: 'ot-input', value: f.department, maxLength: 40, onChange: function (e) { set('department', e.target.value) } })
+                ),
+                h(Field, { label: '模型选择（每个 Agent 独立）', span: true },
+                  h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                    h('select', { className: 'ot-select', value: curValue, disabled: ml.loading || !!ml.error || busy, 'aria-label': '模型选择', style: { width: '100%', maxWidth: '100%' }, onChange: function (e) { setModelValue(e.target.value) } }, modelOptions),
+                    ml.loading ? h('div', { className: 'ot-hint' }, h('span', { className: 'ot-spinner', style: { verticalAlign: '-2px', marginRight: '5px' } }), '正在读取该引擎的可用模型…') : null,
+                    ml.error ? h('div', { className: 'ot-hint', style: { color: '#ffb454' } }, '模型目录读取失败：' + ml.error + '。当前已保存的选择保持不变，可继续修改其它身份字段。') : null,
+                    md.warning ? h('div', { className: 'ot-hint', style: { color: '#ffb454' } }, '模型目录提示：' + md.warning) : null,
+                    (!ml.loading && !ml.error) ? h('div', { className: 'ot-hint' }, '共发现 ' + models.length + ' 个可选模型' + (md.source ? ' · 来源：' + md.source : '') + '。选择只影响当前这个 Agent；切换到新模型后第一次调用前建议点一次「测试连通」。') : null
+                  )
                 ),
                 h(Field, { label: '擅长领域标签', required: true, hint: '用顿号、逗号或换行分隔；工单会按这些标签做专长匹配。' },
                   h('input', { className: 'ot-input', value: f.expertise, placeholder: '例如：前端开发、文档处理、代码审查', onChange: function (e) { set('expertise', e.target.value) } })
@@ -1968,7 +2052,7 @@
               ),
               h('div', { className: 'ot-modal-foot' },
                 h('button', { type: 'button', className: 'ot-btn ghost', disabled: busy, onClick: props.onClose }, '取消'),
-                h('button', { type: 'submit', className: 'ot-btn primary', disabled: busy }, busy ? h(Spinner) : h(Icon, { name: 'check', size: 13 }), busy ? '保存中…' : '保存身份')
+                h('button', { type: 'submit', className: 'ot-btn primary', disabled: busy }, busy ? h(Spinner) : h(Icon, { name: 'check', size: 13 }), busy ? '保存中…' : '保存配置')
               )
             )
           )
@@ -2051,7 +2135,7 @@
                     )
                   ),
                   h('div', { className: 'ot-agent-provider' },
-                    h('span', { className: 'ot-dept' }, h(Icon, { name: 'cpu', size: 12 }), PROVIDER_LABEL[a.provider] || a.provider, h('span', { className: 'ot-hint' }, '· 固定引擎')),
+                    h('span', { className: 'ot-dept' }, h(Icon, { name: 'cpu', size: 12 }), PROVIDER_LABEL[a.provider] || a.provider, h('span', { className: 'ot-hint' }, '· 引擎固定'), h('span', { className: 'ot-hint', title: '该 Agent 独立选择，可在「编辑身份 / 模型」中更改' }, '· 模型：' + (a.model ? ((a.provider === 'dsh' && a.llmProvider ? a.llmProvider + ' / ' : '') + a.model) : '自动'))),
                     h(Pill, { tone: stTone, dot: true }, stText)
                   ),
                   h('div', { className: 'ot-tags' }, (a.expertise || []).map(function (x, i) { return h('span', { key: i, className: 'ot-tag' }, x) })),
@@ -2068,7 +2152,7 @@
                   ),
                   pr ? h('div', { className: 'ot-agent-probe ' + pr.status }, pr.status === 'pending' ? h('span', { style: { display: 'inline-flex', verticalAlign: '-2px', marginRight: '5px' } }, h(Spinner)) : null, pr.text) : null,
                   h('div', { className: 'ot-agent-actions' },
-                    h('button', { type: 'button', className: 'ot-btn sm primary', onClick: function () { setEditing(a) } }, h(Icon, { name: 'edit', size: 12 }), '编辑身份'),
+                    h('button', { type: 'button', className: 'ot-btn sm primary', onClick: function () { setEditing(a) } }, h(Icon, { name: 'edit', size: 12 }), '编辑身份 / 模型'),
                     h('button', { type: 'button', className: 'ot-btn sm', onClick: function () { setStore({ agentDetailId: a.id }) } }, h(Icon, { name: 'terminal', size: 12 }), '调用明细'),
                     h('button', { type: 'button', className: 'ot-btn sm', disabled: isBusy || (pr && pr.status === 'pending'), onClick: function () { probe(a) } }, (pr && pr.status === 'pending') || isBusy ? h(Spinner) : h(Icon, { name: 'zap', size: 12 }), '测试连通'),
                     !a.isDirector && !a.isProductManager ? h('button', { type: 'button', className: 'ot-btn sm ghost', disabled: isBusy, onClick: function () { makeDirector(a) } }, h(Icon, { name: 'shield', size: 12 }), '设为总监') : null,

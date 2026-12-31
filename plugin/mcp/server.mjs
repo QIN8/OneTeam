@@ -366,7 +366,8 @@ function agentLine(a, full = false) {
   const tags = [a.enabled ? '启用' : '停用']
   if (a.isProductManager) tags.push('产品经理')
   if (a.isDirector) tags.push('总监' + (a.directorRank ? ' rank ' + a.directorRank : ''))
-  let line = `- [${a.id}] ${a.name}｜${a.title || '—'}｜${a.department || '—'}｜${tags.join(' / ')}｜provider=${a.provider}｜${runtimeShort(a)}`
+  const modelText = a.model ? ((a.provider === 'dsh' && a.llmProvider ? a.llmProvider + ' / ' : '') + a.model) : 'auto'
+  let line = `- [${a.id}] ${a.name}｜${a.title || '—'}｜${a.department || '—'}｜${tags.join(' / ')}｜provider=${a.provider}｜model=${modelText}｜${runtimeShort(a)}`
   const expertise = Array.isArray(a.expertise) ? a.expertise.join('、') : String(a.expertise || '')
   if (expertise) line += `\n  - 擅长：${oneLine(expertise, 400)}`
   if (full && a.persona) line += `\n  - 工作准则：${cutBlock(a.persona, 2000)}`
@@ -379,7 +380,39 @@ function formatAgents(st, full = false) {
   for (const a of agents) lines.push(agentLine(a, full))
   const eligible = agents.filter((a) => a.enabled && !a.isProductManager).map((a) => a.id)
   lines.push('', `工单可指派给：assignee="auto"（按专长自动路由）或 ${eligible.length ? eligible.join(' / ') : '（当前没有已启用的执行者）'}；产品经理只做需求，不可被指派。`)
-  lines.push('身份可改：name、title、department、expertise、persona、enabled、isDirector；产品经理不能当总监；总监池至少保留一位启用总监；有任务在跑的成员不能停用。')
+  lines.push('身份与模型可改：name、title、department、expertise、persona、enabled、isDirector、model、llmProvider；用 oneteam_agents {action:"models", agentId} 查看该引擎真实可选的模型目录。model="" 表示引擎默认（DSH 为继承父会话路由）；DSH 需同时给 llmProvider。产品经理不能当总监；总监池至少保留一位启用总监；有任务在跑的成员不能停用。')
+  return lines.join('\n')
+}
+
+function formatAgentModels(body) {
+  const provider = body.provider || ''
+  const models = Array.isArray(body.models) ? body.models : []
+  const current = body.model
+    ? ((provider === 'dsh' && body.llmProvider ? body.llmProvider + ' / ' : '') + body.model)
+    : '自动（引擎默认 / 继承默认路由）'
+  const lines = [
+    `# Agent 可用模型 · ${body.agentId || ''}（provider=${provider}）`,
+    `当前选择：${current}`,
+    `目录来源：${body.source || '—'}｜共 ${models.length} 个`,
+  ]
+  if (provider === 'dsh' && body.defaultProvider && body.defaultModel) lines.push(`宿主当前默认路由：${body.defaultProvider} / ${body.defaultModel}`)
+  if (body.warning) lines.push(`注意：${oneLine(body.warning, 800)}`)
+  if (models.length) lines.push('')
+  for (const m of models) {
+    const route = provider === 'dsh' ? `${m.provider} / ${m.id}` : m.id
+    const bits = []
+    if (m.name && m.name !== m.id) bits.push(m.name)
+    if (provider === 'dsh' && m.providerName && m.providerName !== m.provider) bits.push(m.providerName)
+    if (m.isDefault) bits.push('默认')
+    if (m.badge) bits.push(m.badge)
+    if (m.description) bits.push(oneLine(m.description, 180))
+    lines.push(`- ${route}${bits.length ? ' · ' + bits.join(' · ') : ''}`)
+  }
+  lines.push(
+    '',
+    '下一步示例：oneteam_agents {action:"update", agentId:"codex", model:"<上面的 id>"}；DSH 要同时给 llmProvider: "<provider>"；CodeBuddy / 豆包只需 model。',
+    '恢复自动：oneteam_agents {action:"update", agentId:"<id>", model:""}。保存时会按实时目录校验；换模型后建议 action:"probe" 做一次最小连通测试。'
+  )
   return lines.join('\n')
 }
 
@@ -727,7 +760,7 @@ function acceptedText(action, op, label) {
 
 function formatLongDone(action, body) {
   if (action === 'probeAgent') {
-    const lines = [`连通性探活完成：agentId=${body.agentId}｜provider=${body.provider}｜ok=${body.ok}｜latencyMs=${body.latencyMs ?? '?'}`]
+    const lines = [`连通性探活完成：agentId=${body.agentId}｜provider=${body.provider}｜model=${body.model || 'auto'}｜ok=${body.ok}｜latencyMs=${body.latencyMs ?? '?'}`]
     if (body.output) lines.push(`- 输出：${oneLine(body.output, 500)}`)
     if (body.usage) lines.push(`- 用量：${oneLine(JSON.stringify(body.usage), 300)}`)
     return lines.join('\n')
@@ -783,12 +816,17 @@ async function handleAgents(args) {
   }
   if (action === 'update') {
     if (!args.agentId) throw new ToolError('AGENT_ID_REQUIRED', '需要 agentId（pm / codex / codebuddy / doubao / dsh）。', '先用 oneteam_agents {action:"list"} 查看成员 id。')
-    const patch = pick(args, ['name', 'title', 'department', 'expertise', 'persona', 'enabled', 'isDirector'])
-    if (!Object.keys(patch).length) throw new ToolError('EMPTY_PATCH', '没有可更新的字段。', '可更新字段：name、title、department、expertise、persona、enabled、isDirector。')
+    const patch = pick(args, ['name', 'title', 'department', 'expertise', 'persona', 'enabled', 'isDirector', 'model', 'llmProvider'])
+    if (!Object.keys(patch).length) throw new ToolError('EMPTY_PATCH', '没有可更新的字段。', '可更新字段：name、title、department、expertise、persona、enabled、isDirector、model、llmProvider。先用 action:"models" 查可选模型。')
     const body = ensureOk(await callBridge('saveAgent', { agentId: args.agentId, patch }))
     const st = body.state
     const a = (st?.agents || []).find((x) => x.id === args.agentId) || body.agent
     return okText(`已更新成员 [${args.agentId}]（字段：${Object.keys(patch).join('、')}）。\n${agentLine(a, true)}\n约束：产品经理不能当总监；至少保留一位启用总监；有任务在跑的成员不能停用。`)
+  }
+  if (action === 'models') {
+    if (!args.agentId) throw new ToolError('AGENT_ID_REQUIRED', '需要 agentId（pm / codex / codebuddy / doubao / dsh）。', '先用 oneteam_agents {action:"list"} 查看成员 id。')
+    const body = ensureOk(await callBridge('listAgentModels', { agentId: args.agentId }, { timeoutMs: 45_000 }))
+    return okText(formatAgentModels(body))
   }
   if (action === 'probe') {
     if (!args.agentId) throw new ToolError('AGENT_ID_REQUIRED', '需要 agentId（pm / codex / codebuddy / doubao / dsh）。', '先用 oneteam_agents {action:"list"} 查看成员 id。')
@@ -798,7 +836,7 @@ async function handleAgents(args) {
     const body = ensureOk(await callBridge('resetAgents', {}))
     return okText(`已恢复默认团队（${(body.agents || body.state?.agents || []).length} 人）。用 oneteam_agents {action:"list"} 查看。`)
   }
-  throw new ToolError('UNKNOWN_AGENT_ACTION', `未知 action：${action}`, '可用 action：list、update、probe、reset。')
+  throw new ToolError('UNKNOWN_AGENT_ACTION', `未知 action：${action}`, '可用 action：list、update、models、probe、reset。')
 }
 
 async function handleProject(args) {
@@ -981,12 +1019,12 @@ const TOOLS = [
   },
   {
     name: 'oneteam_agents',
-    description: '管理 OneTeam 团队成员（固定 5 个 id：pm / codex / codebuddy / doubao / dsh）。action=list 查看身份与运行时；update 修改 name/title/department/expertise/persona/enabled/isDirector；probe 测试某成员的 CLI/模型连通性（长耗时：先受理后轮询 oneteam_status）；reset 恢复默认身份（有任务运行时会失败）。约束：产品经理不能当总监；至少保留一位启用总监；有任务的成员不能停用。',
+    description: '管理 OneTeam 团队成员（固定 5 个 id：pm / codex / codebuddy / doubao / dsh）。action=list 查看身份、所选模型与运行时；action=models 查看指定成员所在引擎的真实可选模型目录；update 修改 name/title/department/expertise/persona/enabled/isDirector/model/llmProvider（model="" 恢复默认；DSH 需同时给 llmProvider；保存时按实时目录校验）；probe 测试某成员当前模型连通性（长耗时：先受理后轮询 oneteam_status）；reset 恢复默认身份与模型（有任务运行时会失败）。约束：产品经理不能当总监；至少保留一位启用总监；有任务的成员不能停用。',
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['list', 'update', 'probe', 'reset'], description: 'list（默认）/ update / probe / reset' },
+        action: { type: 'string', enum: ['list', 'update', 'models', 'probe', 'reset'], description: 'list（默认）/ update / models / probe / reset' },
         agentId: AGENT_ID,
         detail: DETAIL,
         name: { type: 'string', description: 'update：显示名（≤40 字）' },
@@ -996,6 +1034,8 @@ const TOOLS = [
         persona: { type: 'string', description: 'update：工作准则 / persona（≤4000 字）' },
         enabled: { type: 'boolean', description: 'update：是否启用' },
         isDirector: { type: 'boolean', description: 'update：是否为项目总监（pm 不可设为 true；设为 true 会自动启用）' },
+        model: { type: 'string', description: 'update：该 Agent 使用的模型 id（来自 action:"models" 的 id；空字符串=引擎默认/继承）。Codex 默认 gpt-6.3-astra。' },
+        llmProvider: { type: 'string', description: 'update：仅 DSH 成员（pm / dsh）使用；与 model 组成路由 provider/model，来自 action:"models" 的 provider。其它引擎忽略。' },
       },
     },
     annotations: { title: 'OneTeam 团队成员', readOnlyHint: false },

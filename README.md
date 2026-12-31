@@ -6,7 +6,7 @@
 
 产品经理写 PRD · 总监拆单与验收 · 多 Agent 按能力接单 · 全程可观测
 
-[![Version](https://img.shields.io/badge/version-0.2.0-2dd4bf)](plugin/package.json)
+[![Version](https://img.shields.io/badge/version-0.3.0-2dd4bf)](plugin/package.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933)](https://nodejs.org/)
 
@@ -20,7 +20,7 @@ OneTeam 是一个开源的 **DeepSeek Harness（DSH）多 Agent 协作插件**�
 
 > 需求 → 产品经理写 PRD → 客户确认 → 总监拆解工单 → 各 Agent 按能力执行 → 独立验收 → 返工 / 重试 → 总监终验 → 项目报告
 
-当前版本 **v0.2.0**。主要面向 **Windows 10/11 + DeepSeek Harness Desktop**，使用 **MIT** 许可证开放全部源码。
+当前版本 **v0.3.0**。主要面向 **Windows 10/11 + DeepSeek Harness Desktop**，使用 **MIT** 许可证开放全部源码。
 
 同一套指挥台通过内置的 **MCP Server** 暴露给 **CodeBuddy** 和 **WorkBuddy** —— 你可以在这些工具的对话里直接查询团队、创建项目、推进 OneTeam 的流程。
 
@@ -30,6 +30,7 @@ OneTeam 是一个开源的 **DeepSeek Harness（DSH）多 Agent 协作插件**�
 |---|---|
 | 产品经理 · 需求对接 | 独立的产品经理角色（默认由 DSH 原生子 Agent 承担）把原始需求整理成结构化 PRD（Markdown）。可以查看渲染版、提交反馈生成新版本、确认后交给总监。未确认 / 已过期 / 正在分析的 PRD 不能开工。 |
 | 多角色团队 | 默认内置 5 个成员：DeepSeek 产品经理、Codex（第一总监）、DeepSeek Harness（备用总监 + 后端算法主力）、CodeBuddy（前端全栈）、豆包（视觉与文档）。名称、头衔、部门、专长、工作准则都可以在「团队身份」里修改并持久化。 |
+| 每个 Agent 模型自选 | 每个成员独立选择模型：团队身份卡片显示当前模型，点「编辑身份 / 模型」从该引擎实际报告的模型目录里选择并保存；也支持恢复自动、连通测试与 MCP 远程修改。第一总监 Codex 默认使用 **gpt-6.3-astra**。 |
 | 双总监池 | 第一总监优先负责拆解、逐单验收、终验；它离线、超时、验收失败或冷却时，备用总监自动接管。发生切换会记录事件，不会静默失败。 |
 | 复杂任务攻坚 | 总监可以把复杂任务标为 `complex` 亲自下场（`directorMode: 'engaged'`），并优先由另一位总监独立验收，避免自己写自己批。 |
 | 工单调度 | 项目拆解为工单后，你可以修改、补充、删除工单；按并行度自动派发。每个工单支持独立验收、自动返工、失败重试、暂停 / 恢复 / 终止。 |
@@ -41,15 +42,52 @@ OneTeam 是一个开源的 **DeepSeek Harness（DSH）多 Agent 协作插件**�
 
 ### 默认团队
 
-| 成员 | 默认引擎 | 默认角色 |
-|---|---|---|
-| DeepSeek 产品经理（`pm`） | DSH 原生子 Agent | 需求分析、撰写 PRD；不接普通工单、不能当总监 |
-| Codex · GPT-6.3（`codex`） | Codex CLI | 第一总监（`directorRank=1`）：拆解、验收、终验、攻坚复杂任务 |
-| DeepSeek Harness（`dsh`） | DSH 原生子 Agent | 备用总监（`directorRank=2`）+ 后端 / 算法 / 测试主力 |
-| CodeBuddy（`codebuddy`） | CodeBuddy CLI | 前端工程师 · 全栈开发 |
-| 豆包（`doubao`） | 豆包 CLI | 视觉与文档设计 |
+| 成员 | 默认引擎 | 默认角色 | 默认模型 |
+|---|---|---|---|
+| DeepSeek 产品经理（`pm`） | DSH 原生子 Agent | 需求分析、撰写 PRD；不接普通工单、不能当总监 | 自动（继承父会话路由） |
+| Codex · GPT-6.3（`codex`） | Codex CLI | 第一总监（`directorRank=1`）：拆解、验收、终验、攻坚复杂任务 | `gpt-6.3-astra` |
+| DeepSeek Harness（`dsh`） | DSH 原生子 Agent | 备用总监（`directorRank=2`）+ 后端 / 算法 / 测试主力 | 自动（继承父会话路由） |
+| CodeBuddy（`codebuddy`） | CodeBuddy CLI | 前端工程师 · 全栈开发 | 自动（CLI 默认） |
+| 豆包（`doubao`） | 豆包 CLI | 视觉与文档设计 | 自动（CLI 默认） |
 
 这些默认值只是起点：可以在「团队身份」里改名、换人设、调整总监顺序；没有安装或登录的成员直接停用即可。**至少保留一名启用总监** 是强制校验。
+
+### 给每个 Agent 自选模型
+
+每个成员独立保存自己的模型。`model` 是具体模型 id，空字符串表示「自动」：Codex 自动时回落到 `ONETEAM_CODEX_MODEL`（默认 `gpt-6.3-astra`）；CodeBuddy / 豆包自动时不传 `--model`，使用各自 CLI 的默认模型；DSH 成员自动时继承父会话当前路由。DSH 的模型是 **provider + model** 二元组，所以 `pm` / `dsh` 还单独保存 `llmProvider`。
+
+![每个 Agent 的模型自选弹层](assets/oneteam-models.png)
+
+1. 打开左侧栏 **OneTeam → 团队身份**；每张成员卡片会显示 `模型：gpt-6.3-astra`、`模型：自动` 等当前状态。
+2. 点该成员的 **编辑身份 / 模型**，在「模型选择」里选一个该引擎真实报告的模型（或「自动」），然后 **保存配置**。只影响当前成员后续的需求分析 / 规划 / 执行 / 验收调用，不会改其他 Agent，也不会改 DSH 全局模型设置。
+3. 切换模型后建议点一次该成员的 **连接测试**（或 MCP `oneteam_agents {action:"probe", agentId:"..."}`）验证登录、额度和参数。连通探针会真实调用一次模型，会消耗少量 Token。
+
+模型目录来自引擎自身，不是统一写死的清单：
+
+| 成员 / 引擎 | 目录来源 | 本机实测（2026-12-31） |
+|---|---|---|
+| `pm`、`dsh`（DSH 原生） | 调用宿主 `llm.listProviders()`，再对每个 provider 调 `llm.listModels(provider)`；选项带 provider | 12 个 provider / model 路由；默认 `deepseek-account/deepseek-flash` |
+| `codex`（Codex CLI） | 读 `<home>/.codex/config.toml` 的 `model_catalog_json`（相对路径相对于配置文件解析），读取其中的 `slug` / `id`、显示名、描述与推理档位；目录缺失时回退到配置的 `model` 或 `gpt-6.3-astra` | 5 个模型，含 `gpt-6.2-astra`、`gpt-6.3-astra` |
+| `codebuddy`（CodeBuddy CLI） | 运行 `codebuddy --help`，解析 `Currently supported: (...)`；解析失败时用 v2.192.0 实测的兜底清单并显示 warning | 20 个模型 |
+| `doubao`（豆包 CLI） | 运行 `doubao model list --json`，读取返回的模型列表 | 20 个模型 |
+
+目录按引擎缓存 60 秒；失败 / 部分成功（带 `warning`）的结果不缓存，修好 CLI 或配置后再打开就会重新读取。保存时会实时校验：
+
+- 目录完整可用时，`model` 必须在当前引擎目录中（DSH 还要求 `provider + model` 同时匹配），否则返回 `MODEL_UNSUPPORTED`；DSH 缺 `llmProvider` 返回 `MODEL_PROVIDER_REQUIRED`。
+- 目录读取失败只能说明当前拿不到完整清单：界面仍允许保存并显示 warning，不会因为某个 CLI 临时没启动就锁死配置。
+- 非法模型 id 返回 `INVALID_MODEL`；空 `model` 清回自动。普通任务由各自 Agent 执行；模型选择不改变双总监路由、验收与门禁规则。
+
+实测探针（只代表当次）：`codex/gpt-6.3-astra`、`codebuddy/hy4std`、`doubao/seed-lite-7b`、`dsh/deepseek-account+deepseek-v4-pro` 均返回 OK。CodeBuddy 的 `deepseek-v4.1-flash` 虽然在目录中，实测被上游返回 429 频率限制；因此 **目录列的是 CLI 声明支持的模型，不保证账号当下有额度**，以连接测试为准。
+
+MCP 侧也可以查看和修改（详见 [MCP 章节](#在-codebuddy--workbuddy-中使用-mcp)）：
+
+```text
+oneteam_agents {action:"models", agentId:"codex"}
+oneteam_agents {action:"update", agentId:"codex", model:"gpt-6.3-astra"}
+oneteam_agents {action:"update", agentId:"codex", model:""}
+oneteam_agents {action:"update", agentId:"dsh", model:"deepseek-v4-pro", llmProvider:"deepseek-account"}
+oneteam_agents {action:"probe", agentId:"codex"}
+```
 
 ## 环境要求
 
@@ -173,8 +211,8 @@ $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\ds
 
 1. 把没有安装或暂时不想用的成员关掉（例如先只用 DeepSeek 产品经理 + Codex + DeepSeek Harness）。
 2. 对要用的成员点连接测试；失败时看真实原因（未登录 / 找不到 CLI / 超时），修好再启用。
-3. 想换名字、职责、专长或人设，直接编辑保存。想换第一总监：打开成员的「总监」开关并调整顺序；产品经理不能被设为总监。
-4. 所有人设修改只影响后续任务，不会动已完成项目的历史记录。
+3. 想换名字、职责、专长、人设或模型：点 **编辑身份 / 模型** 修改并保存；模型下拉来自该引擎的真实目录，选「自动」恢复默认。想换第一总监：打开成员的「总监」开关并调整顺序；产品经理不能被设为总监。
+4. 身份与模型修改只影响后续任务，不会动已完成项目的历史记录；已在运行的任务不会中途换模型。
 
 ### 3. 新建项目
 
@@ -220,6 +258,9 @@ $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\ds
 |---|---|
 | 侧边栏没有 OneTeam | 确认插件 `dsh-oneteam` 已安装并启用；完全退出并重启 DSH；确保 DSH 版本带有 `main` 与 `sidebar.panellist` 布局插槽（本版本在 DSH Desktop 实测） |
 | 某个成员离线 | 在「团队身份 → 连接测试」看原因：CLI 没装、没登录或超时。装好 / 登录后重试；不用的成员直接停用 |
+| 模型下拉为空或显示 warning | 该引擎暂时读不到目录：确认对应 CLI 已安装且能在终端运行 `--help`；DSH 成员需宿主 `llm` 服务可用；Codex 检查 `.codex/config.toml` 的 `model_catalog_json` 路径。修复后重新打开弹层即可，失败结果不被缓存 |
+| 保存模型报 `MODEL_UNSUPPORTED` / `MODEL_PROVIDER_REQUIRED` | 模型不在该引擎当前目录里：重新打开下拉选择；DSH 成员要选带 provider 的条目，同时传入 `llmProvider` |
+| 模型能选中但连接测试失败 | 目录只代表 CLI 声明支持，不代表账号有权限或有额度。看连接测试的真实错误（例如 429 频率限制、未登录）；换一个模型或等额度恢复 |
 | 工单卡住或轮次用尽 | 任务默认最多 40 轮；把 `taskMaxTurns` 调到 60，或把需求拆成更小工单后重试 |
 | 验收超时 | 复杂多文件项目把 `reviewTimeoutSec` 调到 1200；也可设置环境变量调整全局默认超时（见下表） |
 | 花费显示「待采集」 | 该 Agent CLI 没返回费用（例如 Codex 只返回 token 用量）。OneTeam 不估算、不伪造 |
@@ -251,7 +292,7 @@ DSH 宿主中的 OneTeam HTTP 桥 ◀── HTTP POST /dsh-oneteam/api
 | 工具 | 作用 |
 |---|---|
 | `oneteam_status` | 总览：连接状态、团队负载 / 花费、项目进度，以及本 MCP 会话的后台长操作 |
-| `oneteam_agents` | `list` / `update`（name、title、department、expertise、persona、enabled、isDirector）/ `probe`（长耗时）/ `reset` |
+| `oneteam_agents` | `list` / `models`（查某个成员所在引擎的真实模型目录）/ `update`（name、title、department、expertise、persona、enabled、isDirector、**model、llmProvider**）/ `probe`（长耗时）/ `reset` |
 | `oneteam_project` | `list` / `get`（`detail:"full"` 带 PRD、交付物、验收与报告正文）/ `create` / `update` / `delete` / `activate` / `report` |
 | `oneteam_requirements` | `analyze`（长耗时，可带 `feedback` 出新版本）/ `confirm`（可带 `version` 校验）/ `cancel` |
 | `oneteam_plan` | 让总监基于已确认的 PRD 拆解计划与工单（长耗时） |
@@ -263,6 +304,7 @@ DSH 宿主中的 OneTeam HTTP 桥 ◀── HTTP POST /dsh-oneteam/api
 - 省略 `projectId` 时作用于当前激活项目。
 - `analyze`、`plan`、`probe` 是长耗时操作：工具会先返回「已受理 + 操作 id」，**不要重复提交**；随后用 `oneteam_status` 或 `oneteam_project {action:"get"}` 轮询结果。
 - 典型流程：`oneteam_status` → `oneteam_project {action:"create"}` → `oneteam_requirements {action:"analyze"}` → 轮询 → `confirm` → `oneteam_plan` → 轮询 → `oneteam_control {action:"start"}` → 持续轮询 → `oneteam_project {action:"report"}`。
+- 模型管理：`oneteam_agents {action:"models", agentId:"codex"}` 查看目录 → `oneteam_agents {action:"update", agentId:"codex", model:"gpt-6.3-astra"}` 保存 → 可再 `oneteam_agents {action:"probe", agentId:"codex"}` 验证。DSH 成员必须同时给 `llmProvider`（如 `{action:"update", agentId:"dsh", model:"deepseek-v4-pro", llmProvider:"deepseek-account"}`）；`model:""` 恢复自动。`models` 只是读目录，`probe` 是唯一会实际调用模型并消耗 Token 的动作。
 - 在 WorkBuddy 里第一次使用前，请确认它信任了 `oneteam` 这个 MCP 条目（设置页刷新 / 点信任，或重跑安装脚本）。
 
 ## 技术实现
@@ -281,11 +323,11 @@ DSH 宿主中的 OneTeam HTTP 桥 ◀── HTTP POST /dsh-oneteam/api
 │    └─ 每 1800ms 轮询 state，交互动作 POST /dsh-oneteam/api                    │
 │                                  │                                            │
 │  plugin/lib/index.js（DSH 插件入口，ctx.inject(['webServer'])）                │
-│    ├─ 注册精确路由 /dsh-oneteam/api，自校验同源或 x-oneteam-token               │
+│    ├─ 注册精确路由 /dsh-oneteam/api；有效 x-oneteam-token 放行，其余交给宿主鉴权 │
 │    └─ 写 bridge.json（随机 token），供 MCP 侧发现                              │
 │                                  ▼                                            │
 │  OneTeamManager（manager.js）—— 流程状态机 / 门禁 / 调度 / 验收 / 报告          │
-│    ├─ ProviderHub（providers.js）── DSH 子 Agent、Codex、CodeBuddy、豆包 CLI   │
+│    ├─ ProviderHub（providers.js）── DSH 子 Agent、Codex、CodeBuddy、豆包 CLI + 模型目录 │
 │    ├─ OneTeamStore（store.js）── state.json、PRD、报告、runs/<runId>.json      │
 │    └─ prompts.js / route.js / report.js / usage.js / constants.js / util.js   │
 └───────────────────────────────────────────────────────────────────────────────┘
@@ -304,17 +346,18 @@ CodeBuddy CLI / WorkBuddy
 - `apply` 里通过 `slots.inject('main', () => slots.register({ name: 'main', key: 'dsh-oneteam' }, MainPage))` 把指挥台挂进主列；同时注册 `sidebar.panellist`（图标入口）、`sidebar.panellist.trailing`（工作徽标）、`conversation.input.right`（输入框快捷入口）和 `shell.overlay`（宿主没有 `main` 插槽时的兜底）。
 - 所以 OneTeam 是 DSH 的一等公民页面：从侧边栏点开是整页，不需要 iframe，也不另起端口。
 
-### 2. HTTP API、同源校验与桥凭证
+### 2. HTTP API、宿主准入与桥凭证
 
 - `lib/index.js` 导出 `dispatch(mgr, input)`，按 `action` 分发（节选）：
 
-  - 状态 / 团队：`state`、`ping`、`saveAgent`、`resetAgents`、`probeAgent`
+  - 状态 / 团队：`state`、`ping`、`saveAgent`、`resetAgents`、`probeAgent`、`listAgentModels`
   - 项目：`createProject`、`updateProject`、`deleteProject`、`setActiveProject`
   - 需求：`analyzeRequirements`、`cancelRequirements`、`confirmRequirements`
   - 执行：`planProject`、`addTask`、`updateTask`、`deleteTask`、`startProject`、`pauseProject`、`resumeProject`、`cancelProject`、`retryTask`、`finalReviewProject`、`getReport`
 
 - 成功响应 `{ ok: true, ...result, state: mgr.snapshot() }`；业务错误以 HTTP 200 `{ ok: false, error: { code, message } }` 返回，便于客户端显示具体门禁原因。
-- 路由注册为精确匹配 `/dsh-oneteam/api`、`auth: 'anonymous'`，但 handler 自己做准入：请求头 `x-oneteam-token` 与本次插件实例的随机 token 以 `crypto.timingSafeEqual` 比较；没有 token 时只允许 `Origin` 与 `Host` 同源的浏览器请求，跨源直接 `403 CROSS_ORIGIN`。
+- 路由注册为精确匹配 `/dsh-oneteam/api`，`auth: (request) => bridgeTokenMatches(request?.headers, bridgeToken) ? 'anonymous' : 'required'`：只有携带本次插件实例正确 `x-oneteam-token` 的请求（MCP 等本机控制端）直接进入 handler，其它请求一律交给 DSH Host 原生的 `required` 准入层处理 Host / Origin / 会话鉴权。token 的比较使用 `crypto.timingSafeEqual`。
+- **v0.3.0 修复真机「连接中断 / cross-origin request refused」**：DSH Desktop 的 Electron 页面以 `dsh-app://` 加载，经宿主网关转发到本机 Host 时 `Origin` 已被剥掉，旧版在 handler 里再要求 `Origin.host === Host` 会把它误判为跨源并返回 `403 CROSS_ORIGIN`。现在插件不再重复做应用层同源比较，由 Host 的 `required` 策略负责来源准入；插件只信任 Host 已放行且有桥 token 的请求。本地直连、MCP 与 DSH Desktop 都走这一条路由。
 - 插件加载时用 `crypto.randomBytes(24).toString('hex')` 生成桥 token，写到数据目录的 `bridge.json`：
 
 ```json
@@ -336,7 +379,7 @@ CodeBuddy CLI / WorkBuddy
 
 - `lib/util.js`：`homeDir()` 取 `DSH_HOME || USERPROFILE || os.homedir()`，`dataDir()` 为 `<homeDir>/.dsh/oneteam`。默认即 `%USERPROFILE%\.dsh\oneteam\`。
 - `OneTeamStore`（`lib/store.js`）：加载时归一化 / 迁移旧版本字段；保存走串行队列与原子写入（临时文件 + 替换），避免轮询、任务回写并发导致状态写坏。
-- `state.json` 保存团队身份、项目、工单、事件、运行摘要、当前激活项目等；`snapshot()` 为每个 Agent 附加运行时字段：`available / availabilityDetail / status (offline|working|idle) / currentTasks / runs / completedRuns / completedTasks / costUsd / knownCostRuns / unknownCostRuns / inputTokens / outputTokens / cacheReadTokens / coolingDown / cooldownUntil / lastFailure`。
+- `state.json` 保存团队身份、项目、工单、事件、运行摘要、当前激活项目等；`snapshot()` 为每个 Agent 附加运行时字段：`available / availabilityDetail / status (offline|working|idle) / currentTasks / runs / completedRuns / completedTasks / costUsd / knownCostRuns / unknownCostRuns / inputTokens / outputTokens / cacheReadTokens / coolingDown / cooldownUntil / lastFailure`。每个 Agent 持久化 `model`（模型 id，空字符串为「自动」），DSH 成员另有 `llmProvider`；旧版 `state.json` 没有模型字段时，加载迁移用 `constants.js` 的默认成员补齐（`codex` 为 `gpt-6.3-astra`，其余为自动），不会因为升级把已知能用的模型改坏。
 - 每个项目在 `projects/<projectId>/` 下有 `requirements.md`（PRD Markdown）、`report.md`（终验报告）和 `runs/<runId>.json`（完整运行记录、输出原文与 usage）。PRD 也会写到工作目录的 `docs/oneteam-prd.md`。
 - 每轮运行记录包含 `kind`（`requirements` / `plan` / `work` / `review` / `final_review` / `probe`）、`agentId`、起止时间、状态、错误、usage、输出预览 / 完整输出。未知花费保留 `costKnown: false`。
 
@@ -381,14 +424,24 @@ draft ──analyzeRequirements──▶ requirements.status: running（分析�
 
 | 成员 / provider | 启动方式 | 结果与用量解析 |
 |---|---|---|
-| `pm`、备用总监 / 后端 `dsh` | 通过宿主 DSH 的 `subagents.startActivation` 原生启动子 Agent（独立身份、独立上下文与子会话），以 caller delivery 返回 | 记录阶段输出；尝试从子会话终端 usage 或宿主 cost-meter 账本回填；账本没有条目时显示「待采集」 |
-| `codex` | `codex exec --json --skip-git-repo-check --ephemeral -m <ONETEAM_CODEX_MODEL>`；非 probe 阶段再加 `--dangerously-bypass-approvals-and-sandbox` | 解析 JSONL 事件与 usage（input/output/cached）；CLI 不返回费用 → `costKnown:false`、花费「待采集」，不估算 |
-| `codebuddy` | `codebuddy -p - --output-format json ...`（非 probe 带放权 / 跳过确认参数） | 解析 JSON 结果、usage 与 `total_cost_usd` |
-| `doubao` | `doubao -p - --output-format json --permission-mode always_allow`（probe 用 `ask_always`） | 解析 JSON 结果；未返回费用则显示「未上报」 |
+| `pm`、备用总监 / 后端 `dsh` | 通过宿主 DSH 的 `subagents.startActivation` 原生启动子 Agent（独立身份、独立上下文与子会话），以 caller delivery 返回；选中模型时传 `agentOptions: {provider: llmProvider, model}`，自动时继承父会话路由 | 记录阶段输出；尝试从子会话终端 usage 或宿主 cost-meter 账本回填；账本没有条目时显示「待采集」 |
+| `codex` | `codex exec --json --skip-git-repo-check --ephemeral -m <agent.model \|\| ONETEAM_CODEX_MODEL \|\| gpt-6.3-astra>`；非 probe 阶段再加 `--dangerously-bypass-approvals-and-sandbox` | 解析 JSONL 事件与 usage（input/output/cached）；CLI 不返回费用 → `costKnown:false`、花费「待采集」，不估算 |
+| `codebuddy` | `codebuddy -p - --output-format json ...`（非 probe 带放权 / 跳过确认参数）；`agent.model` 非空时追加 `--model <id>`，自动不传 | 解析 JSON 结果、usage 与 `total_cost_usd` |
+| `doubao` | `doubao -p - --output-format json --permission-mode always_allow`（probe 用 `ask_always`）；`agent.model` 非空时追加 `--model <id>`，自动不传 | 解析 JSON 结果；未返回费用则显示「未上报」 |
 
 - 外部 CLI 的输出可能很大，Provider 有输出上限；超时 / 中止有明确错误码（如 `TIMEOUT` / `ABORTED`），stderr 尾部会进入错误信息，方便排查。
 - 没有安装或登录的 CLI 探针失败会给出真实原因；团队页可将该成员停用。
-- Codex 默认模型 `gpt-6.3-astra`，可用 `ONETEAM_CODEX_MODEL` 覆盖。
+- Codex 第一总监默认 `gpt-6.3-astra`；`ONETEAM_CODEX_MODEL` 只在 `codex` 成员自己的 `model` 为空（自动）时作为兜底。三个外部 CLI 的运行参数、`meta.model` 与探针使用同一个 `chosen.model`，所以界面显示、实际调用与运行记录一致。
+
+#### 模型目录发现、缓存与校验（v0.3.0）
+
+- 数据结构与接口：`ProviderHub.listModels(agent)` 返回 `{models, defaultModel, defaultProvider?, source, warning?}`。`models` 的条目至少包含 `id`、`name`，可选 `provider`、`description`、`efforts`、`isDefault`。`OneTeamManager.listAgentModels(agentId)` 对外暴露它；`updateAgent` 在写入前做实时校验，`saveAgent` HTTP action 接受 `model` 与 `llmProvider`。列表按 provider 缓存 60 秒（`MODEL_CACHE_TTL_MS = 60_000`）；失败或带 `warning` 的部分结果不缓存。
+- `dsh` / `pm`：从宿主 `ctx.get('llm')` 取服务，`await llm.listProviders()` 后对每个 provider `await llm.listModels(provider)`。条目的 `id` 是模型 id、`provider` 是 provider id；默认值取父会话当前路由。选项的唯一键是 `provider + '/' + model`。校验要求 `provider + model` 同时命中；只传 `model` 时若全目录恰好一个 provider 有它则自动补齐 `llmProvider`，否则返回 `MODEL_PROVIDER_REQUIRED`。
+- `codex`：`_listCodexModels` 读取 `homeDir()/.codex/config.toml` 的 `model` 与 `model_catalog_json`（相对路径相对配置文件目录解析），解析目录里的 `slug`/`id`、`display_name`、`description` 和 `supported_reasoning_levels[].effort`；`source` 为目录文件路径。没有目录时把配置的 `model`（或 `gpt-6.3-astra`）作为唯一条目并附 `warning`。不启动 Codex 子进程即可列出（本机目录 5 个模型）。
+- `codebuddy`：`_listCodebuddyModels` 执行 `codebuddy --help`（20 秒超时），用 `/Currently supported:\s*\(([^)]+)\)/` 解析逗号分隔清单；启动失败或解析不到时回退到 v2.192.0 实测的 `CODEBUDDY_FALLBACK_MODELS`（20 个）并附 `warning`，`source` 标明是 CLI 还是 fallback。
+- `doubao`：`_listDoubaoModels` 执行 `doubao model list --json`（30 秒超时），兼容 `result.models` / `models` 包装，读取 `id|model|value`、名称、描述、推理档位与默认标记；失败返回 `warning` 与空列表。
+- 模型 id 形状校验：`^[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,199}$`；`llmProvider` 最长 100 且用同一正则，不合法统一返回 `INVALID_MODEL`。目录完整可用时保存不在目录里的模型返回 `MODEL_UNSUPPORTED`；目录不完整（有 `warning`）时允许保存并让用户看到提示，避免临时离线锁死配置。空 `model` 总是允许，表示恢复自动，同时清空 `llmProvider`。
+- 路由与隔离：每个 `agent.model`/`agent.llmProvider` 是成员级配置，Manager 只读当前成员的这两项组装参数，不修改 DSH 全局设置，也不改其他成员的模型。
 
 ### 7. Token 与成本口径（`lib/usage.js`）
 
@@ -428,9 +481,10 @@ OneTeam/
 ├─ docs/
 │  └─ ARCHITECTURE.md           # 更详细的模块与流程说明
 ├─ assets/
-│  └─ oneteam-dashboard.png     # README 展示的界面截图
+│  ├─ oneteam-dashboard.png     # README 展示的监管总览截图
+│  └─ oneteam-models.png        # 每个 Agent 的模型自选弹层截图
 ├─ .gitignore
-└─ plugin/                      # npm 包 dsh-oneteam@0.2.0
+└─ plugin/                      # npm 包 dsh-oneteam@0.3.0
    ├─ package.json              # DSH bundle / client 声明、脚本、exports
    ├─ cordis.patch.yml          # 把 dsh-oneteam 插入 DSH 配置树
    ├─ README.md                 # 插件包说明
@@ -438,7 +492,7 @@ OneTeam/
    │  ├─ index.js               # DSH 插件入口：路由、鉴权、bridge.json、dispatch
    │  ├─ client.js              # 浏览器端：DSH 模块加载器 bundle + React UI
    │  ├─ manager.js             # OneTeamManager：需求门禁、规划、调度、验收、终验
-   │  ├─ providers.js           # ProviderHub：DSH 子 Agent / Codex / CodeBuddy / 豆包
+   │  ├─ providers.js           # ProviderHub：四类引擎 + 实时模型目录发现、缓存、探测
    │  ├─ store.js               # OneTeamStore：加载迁移、串行原子保存
    │  ├─ constants.js           # 默认成员、状态标签、常量
    │  ├─ prompts.js             # 产品经理 / 规划 / 执行 / 验收 / 终验提示词
@@ -451,6 +505,8 @@ OneTeam/
    │  └─ install.mjs            # CodeBuddy / WorkBuddy 配置与信任安装器
    └─ test/
       ├─ unit.mjs               # 核心单元测试
+      ├─ models.mjs             # 模型默认值 / 迁移 / 目录 / 校验 / 缓存 / 探针测试
+      ├─ models-live.mjs        # 真实 DSH 桥上的只读模型目录校验（--probe 可选）
       ├─ requirements.mjs       # 需求 / PRD 流程测试
       ├─ director.mjs           # 双总监 / 调度 / 验收流程测试
       ├─ mcp-smoke.mjs          # MCP 协议与工具烟测
@@ -471,7 +527,7 @@ OneTeam/
 | `ONETEAM_REVIEW_TIMEOUT_MS` | 900000 | 验收默认超时（项目 `reviewTimeoutSec` 优先） |
 | `ONETEAM_FINAL_REVIEW_TIMEOUT_MS` | 900000 | 终验默认超时（项目 `reviewTimeoutSec` 优先） |
 | `ONETEAM_DIRECTOR_COOLDOWN_MS` | 300000 | 总监失败后的冷却窗口，默认 5 分钟 |
-| `ONETEAM_CODEX_MODEL` | `gpt-6.3-astra` | Codex CLI 使用的模型 |
+| `ONETEAM_CODEX_MODEL` | `gpt-6.3-astra` | 仅当 `codex` 成员自己的 `model` 为空（自动）时的 Codex CLI 兜底模型；成员卡片选择的模型优先 |
 | `ONETEAM_MCP_GRACE_MS` | 1500 | MCP 长耗时工具返回受理回执前等待结果的宽限 |
 | `ONETEAM_MCP_DEBUG` | 未设置 | 设为 `1` 时 MCP 调试日志写 stderr |
 | `ONETEAM_BRIDGE_FILE` | 自动发现 | 显式指定 bridge.json 路径（MCP 端） |
@@ -494,11 +550,16 @@ OneTeam/
 ```powershell
 cd plugin
 
-# 单元测试 + 需求流程 + 双总监流程 + MCP 烟测 + 安装器测试
+# 单元测试 + 模型目录测试 + 需求流程 + 双总监流程 + MCP 烟测 + 安装器测试
 npm test
 
 # 可选：在 DSH 正在运行且 dsh-oneteam 已加载时，测真实 HTTP 桥
 node test/bridge-smoke.mjs
+
+# 真实 DSH 桥上的模型目录联调：默认只读，不调用模型、不耗 Token
+npm run test:live:models
+# 可选：额外跑一次真实探针（会实际调用模型并消耗少量 Token），也可只测一个成员
+node test/models-live.mjs --probe codex
 
 # 语法检查（提交前建议）
 node --check lib/index.js
@@ -512,7 +573,7 @@ node --check mcp/install.mjs
 node mcp/install.mjs --dry-run
 ```
 
-测试使用 Node 内置 `node:test` 与手写断言，不依赖网络或外部 npm 包；`bridge-smoke` 需要真实运行中的 DSH。`test/requirements.mjs`、`test/director.mjs`、`test/mcp-smoke.mjs`、`test/mcp-install.mjs` 分别覆盖 PRD 门禁、总监切换 / 返工 / 终验、MCP 协议、配置合并与 WorkBuddy 信任计算。
+测试使用 Node 内置 `node:test` 与手写断言，不依赖网络或外部 npm 包；`bridge-smoke` 与 `models-live` 需要真实运行中的 DSH（`models-live` 默认不调用模型，只有加 `--probe` 才消耗 Token）。`test/models.mjs` 用假的 ProviderHub / 子进程覆盖模型默认值、旧状态迁移、目录解析、缓存、校验、更新与探针；`test/requirements.mjs`、`test/director.mjs`、`test/mcp-smoke.mjs`、`test/mcp-install.mjs` 分别覆盖 PRD 门禁、总监切换 / 返工 / 终验、MCP 协议、配置合并与 WorkBuddy 信任计算。
 
 欢迎提 Issue 和 PR：
 

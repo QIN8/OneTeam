@@ -2,7 +2,7 @@
 
 **OneTeam — 把一家 AI 软件公司搬进 DeepSeek Harness（DSH）的侧边栏。**
 
-`dsh-oneteam` 是 OneTeam 的 DSH 插件包（当前 **v0.2.0**，MIT 许可证）。它提供产品经理 → PRD → 总监拆单 → 多 Agent 执行 → 独立验收 → 终验报告的工作流，并在同一个包里提供给 CodeBuddy / WorkBuddy 使用的 MCP Server。
+`dsh-oneteam` 是 OneTeam 的 DSH 插件包（当前 **v0.3.0**，MIT 许可证）。它提供产品经理 → PRD → 总监拆单 → 多 Agent 执行 → 独立验收 → 终验报告的工作流，并在同一个包里提供给 CodeBuddy / WorkBuddy 使用的 MCP Server。
 
 > 完整介绍、界面截图、小白安装指令、使用教程与技术实现：见 [仓库根 README](../README.md) 与 [架构说明](../docs/ARCHITECTURE.md)。
 
@@ -31,6 +31,7 @@ if (-not $dsh) { $dsh = "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\r
 - **监管总览**：5 个可编辑身份成员的状态、当前任务、负载、验收数、花费、事件流与工单看板。
 - **项目工单**：需求分析、PRD 反馈修订、客户确认、总监拆解、增删改工单、开始 / 暂停 / 恢复 / 终止、失败重试、终验与报告。
 - **团队身份**：名称、头衔、部门、专长、工作准则可改并持久化；连接测试；恢复默认。默认团队：DeepSeek 产品经理（`pm`）、Codex · GPT-6.3（`codex`，第一总监）、DeepSeek Harness（`dsh`，备用总监 + 后端 / 算法主力）、CodeBuddy（`codebuddy`，前端 / 全栈）、豆包（`doubao`，视觉与文档）。
+- **每个 Agent 模型自选**：团队成员卡片显示 `模型：...`，点「编辑身份 / 模型」打开模型下拉即可切换；可从 DSH 宿主、Codex 配置目录、CodeBuddy `--help`、豆包 `model list --json` **实时读取该引擎真实支持的模型**，也可恢复「自动」。配置按成员保存在 `state.json`，只影响该成员后续的任务，不改全局设置。Codex 第一总监默认 `gpt-6.3-astra`。
 - **双总监池**：`codex` 优先，失败 / 超时 / 不可用时由 `dsh` 自动接管并记录切换事件；冷却窗口由 `ONETEAM_DIRECTOR_COOLDOWN_MS` 控制（默认 300000ms）。
 - **复杂任务攻坚**：`complex` 工单可由总监亲自执行（`directorMode: 'engaged'`），验收优先由另一位独立总监做，避免自审自批。
 - **原生侧边栏入口**：插件注册 DSH 的 `main`、`sidebar.panellist`、`sidebar.panellist.trailing`、`conversation.input.right` 与 `shell.overlay` 兜底插槽。点击左侧 OneTeam 打开整页指挥台。
@@ -61,7 +62,7 @@ node "<仓库目录>\plugin\mcp\install.mjs" --uninstall   # 只移除 oneteam �
 | 工具 | 作用 |
 |---|---|
 | `oneteam_status` | 总览：连接状态、团队负载 / 花费、项目进度，以及本 MCP 会话的长后台操作 |
-| `oneteam_agents` | `list` / `update`（name、title、department、expertise、persona、enabled、isDirector）/ `probe`（长耗时）/ `reset` |
+| `oneteam_agents` | `list` / `models`（读该成员所在引擎的真实模型目录）/ `update`（name、title、department、expertise、persona、enabled、isDirector，以及 **model、llmProvider**）/ `probe`（长耗时、真实调用模型）/ `reset` |
 | `oneteam_project` | `list` / `get`（`detail:"full"` 带 PRD、交付物、验收与报告正文）/ `create` / `update` / `delete` / `activate` / `report` |
 | `oneteam_requirements` | `analyze`（长耗时，可带 feedback 出新版本）/ `confirm`（可带 version 校验）/ `cancel` |
 | `oneteam_plan` | 让总监基于已确认的 PRD 拆解计划与工单（长耗时） |
@@ -69,6 +70,8 @@ node "<仓库目录>\plugin\mcp\install.mjs" --uninstall   # 只移除 oneteam �
 | `oneteam_control` | `start` / `pause` / `resume` / `cancel` / `final_review` |
 
 省略 `projectId` 时作用于当前激活项目。`analyze`、`plan`、`probe` 会先返回「已受理 + 操作 id」，不要重复提交；之后用 `oneteam_status` 或 `oneteam_project {action:"get"}` 轮询。典型流程：`status` → `project create` → `requirements analyze` → 轮询 → `confirm` → `plan` → 轮询 → `control start` → 持续轮询 → `project report`。
+
+模型管理示例：`oneteam_agents {action:"models", agentId:"codex"}` 查看目录；`oneteam_agents {action:"update", agentId:"codex", model:"gpt-6.3-astra"}` 保存；`oneteam_agents {action:"probe", agentId:"codex"}` 实际调用验证。DSH 成员（`pm` / `dsh`）的模型带 provider，必须一起传 `llmProvider`，例如 `{action:"update", agentId:"dsh", model:"deepseek-v4-pro", llmProvider:"deepseek-account"}`；`model:""` 清回自动。`models` 只是读目录，不消耗模型 Token。
 
 MCP 相关环境变量（一般无需手工设置）：
 
@@ -81,15 +84,25 @@ MCP 相关环境变量（一般无需手工设置）：
 
 - 状态目录：`<home>/.dsh/oneteam/`，`home = DSH_HOME || USERPROFILE || os.homedir()`；Windows 默认 `%USERPROFILE%\.dsh\oneteam\`。包含 `state.json`、`bridge.json`、`projects\<projectId>\requirements.md`、`report.md`、`runs\<runId>.json`。
 - `bridge.json` 是带本机控制面 token 的敏感文件，不要提交到 Git 或分享。
-- 插件注册的 HTTP 路由：`POST /dsh-oneteam/api`，请求体 `{ "action": "...", "payload": {...} }`；它只接受带 `x-oneteam-token` 的请求或 DSH 页面同源请求。
-- 动作分发：`state, ping, saveAgent, resetAgents, probeAgent, createProject, updateProject, deleteProject, setActiveProject, analyzeRequirements, cancelRequirements, confirmRequirements, planProject, addTask, updateTask, deleteTask, startProject, pauseProject, resumeProject, cancelProject, retryTask, finalReviewProject, getReport`。业务错误返回 HTTP 200 `{ok:false,error:{code,message}}`。完整实现见 `lib/index.js`。
+- 插件注册的 HTTP 路由：`POST /dsh-oneteam/api`，请求体 `{ "action": "...", "payload": {...} }`。路由 `auth` 回调只对携带本次实例正确 `x-oneteam-token` 的请求返回 `anonymous`（MCP 等本机控制端）；其它请求交给 DSH Host 原生的 `required` 鉴权做 Host / Origin / 会话校验。v0.3.0 起 handler 不再自行比较 `Origin.host` 与 `Host`：DSH Desktop 的 `dsh-app://` 页面经 Electron 网关转发到本机 Host 时 `Origin` 已被剥掉，旧的自校验会把桌面端误判为 `403 CROSS_ORIGIN`（面板显示「连接中断 / cross-origin request refused」）。
+- 动作分发：`state, ping, saveAgent, resetAgents, probeAgent, listAgentModels, createProject, updateProject, deleteProject, setActiveProject, analyzeRequirements, cancelRequirements, confirmRequirements, planProject, addTask, updateTask, deleteTask, startProject, pauseProject, resumeProject, cancelProject, retryTask, finalReviewProject, getReport`。业务错误返回 HTTP 200 `{ok:false,error:{code,message}}`。完整实现见 `lib/index.js`。
 
 ## Agent 适配与超时
 
-- **DSH 原生子 Agent**（`dsh` provider）：通过宿主 `subagents.startActivation` 启动独立子 Agent；`pm` 负责需求分析，`dsh` 作为备用总监 / 后端算法主力。usage 从子会话终端或宿主 cost-meter 回填；没有记录则标「待采集」。
-- **Codex CLI**：`codex exec --json --skip-git-repo-check --ephemeral -m ${ONETEAM_CODEX_MODEL:-gpt-6.3-astra}`；非 probe 阶段追加 `--dangerously-bypass-approvals-and-sandbox`。解析 JSONL usage；CLI 不返回费用 → 花费「待采集」。
-- **CodeBuddy CLI**：`codebuddy -p - --output-format json --max-turns <taskMaxTurns>` 等；非 probe 阶段追加 `--permission-mode bypassPermissions --dangerously-skip-permissions`。解析结果、usage 与 `total_cost_usd`。
-- **豆包 CLI**：`doubao -p - --output-format json --permission-mode always_allow`（probe 用 `ask_always`）。解析结果；未返回费用则「未上报」。
+- **DSH 原生子 Agent**（`dsh` provider）：通过宿主 `subagents.startActivation` 启动独立子 Agent；`pm` 负责需求分析，`dsh` 作为备用总监 / 后端算法主力。选中模型时传 `agentOptions:{provider: llmProvider, model}`，自动时继承父会话路由。usage 从子会话终端或宿主 cost-meter 回填；没有记录则标「待采集」。
+- **Codex CLI**：`codex exec --json --skip-git-repo-check --ephemeral -m <agent.model || ONETEAM_CODEX_MODEL || gpt-6.3-astra>`；非 probe 阶段追加 `--dangerously-bypass-approvals-and-sandbox`。解析 JSONL usage；CLI 不返回费用 → 花费「待采集」。
+- **CodeBuddy CLI**：`codebuddy -p - --output-format json --max-turns <taskMaxTurns>` 等；`agent.model` 非空时追加 `--model <id>`，非 probe 阶段追加 `--permission-mode bypassPermissions --dangerously-skip-permissions`。解析结果、usage 与 `total_cost_usd`。
+- **豆包 CLI**：`doubao -p - --output-format json --permission-mode always_allow`（probe 用 `ask_always`）；`agent.model` 非空时追加 `--model <id>`。解析结果；未返回费用则「未上报」。
+
+### 模型目录与校验
+
+- `ProviderHub.listModels(agent)` 返回 `{models, defaultModel, defaultProvider?, source, warning?}`；按 provider 做 **60 秒**缓存（`MODEL_CACHE_TTL_MS=60000`），失败或带 warning 的部分结果不缓存。
+- **DSH / pm**：`ctx.get('llm')` → `llm.listProviders()` → 对每个 provider `llm.listModels(provider)`；选项同时带 `provider` 与 `model`，默认取父会话当前路由。
+- **Codex**：读取 `homeDir()/.codex/config.toml` 的 `model` 与 `model_catalog_json`（相对路径相对配置文件解析），解析 `slug`/`id`、显示名、描述、推理档位；不启动 Codex 子进程即可列目录（本机 5 个）。
+- **CodeBuddy**：运行 `codebuddy --help`（20s）解析 `Currently supported: (...)`；失败回退到 v2.192.0 实测的 20 个模型并附 warning。
+- **豆包**：运行 `doubao model list --json`（30s），兼容 `result.models` / `models`；失败附 warning。
+- `updateAgent` 在写入前做实时校验：`model` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._:@+\/-]{0,199}$`（DSH 还要 `provider + model` 同时命中）；不合法 `INVALID_MODEL`，不在目录 `MODEL_UNSUPPORTED`，DSH 缺 provider `MODEL_PROVIDER_REQUIRED`；有 warning 的临时不可用时允许保存。空 `model` 清回自动。
+- 目录只代表引擎/CLI 声明支持，**不保证账号额度**：本机实测 CodeBuddy `deepseek-v4.1-flash` 在目录中但返回 429；用卡片「连接测试」或 MCP `probe` 验证（会真实调用一次模型并消耗少量 Token）。
 
 实际环境变量名与默认值（毫秒）：
 
@@ -102,7 +115,7 @@ MCP 相关环境变量（一般无需手工设置）：
 | `ONETEAM_REVIEW_TIMEOUT_MS` | 900000 |
 | `ONETEAM_FINAL_REVIEW_TIMEOUT_MS` | 900000 |
 | `ONETEAM_DIRECTOR_COOLDOWN_MS` | 300000 |
-| `ONETEAM_CODEX_MODEL` | `gpt-6.3-astra` |
+| `ONETEAM_CODEX_MODEL` | `gpt-6.3-astra`（仅 `codex` 成员 `model` 为空时的兜底，成员自选优先） |
 
 每个项目的 `taskMaxTurns` 默认 40（范围 2–120）；`reviewTimeoutSec` 默认 900 秒（范围 60–3600，复杂多文件项目建议 1200）。项目显式验收超时优先于全局默认。超时环境变量只接受 10,000–7,200,000 ms。
 
@@ -115,8 +128,10 @@ MCP 相关环境变量（一般无需手工设置）：
 ```powershell
 cd plugin
 
-npm test                           # unit + requirements + director + mcp-smoke + mcp-install
+npm test                           # unit + models + requirements + director + mcp-smoke + mcp-install
 node test/bridge-smoke.mjs        # 需要运行中的 DSH 且 dsh-oneteam 已加载
+npm run test:live:models           # 真实桥只读联调模型目录；不调用模型、不耗 Token
+node test/models-live.mjs --probe  # 可选：实际跑连接探针（消耗少量 Token），可加 --probe <agentId>
 node --check lib/index.js
 node --check lib/client.js
 node --check mcp/server.mjs

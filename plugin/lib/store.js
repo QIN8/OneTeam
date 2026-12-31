@@ -19,6 +19,11 @@ function normalizeAgent(raw, fallback) {
     enabled: raw.enabled !== false,
     isDirector: base.isProductManager === true ? false : raw.isDirector === true,
     isProductManager: base.isProductManager === true,
+    // Empty model = provider default (external CLIs) or inherit the parent
+    // session route (DSH). Older state files without `model` keep the new
+    // per-agent default, notably Codex -> gpt-6.3-astra.
+    model: typeof raw.model === 'string' ? raw.model.trim().slice(0, 200) : (base.model || ''),
+    llmProvider: base.provider === 'dsh' && typeof raw.llmProvider === 'string' ? raw.llmProvider.trim().slice(0, 100) : '',
     directorRank: base.directorRank ?? null,
     accent: base.accent,
   }

@@ -12,6 +12,7 @@ export const DEFAULT_AGENTS = [
     enabled: true,
     isDirector: false,
     isProductManager: true,
+    model: '',
     accent: '#a69bff',
   },
   {
@@ -25,6 +26,7 @@ export const DEFAULT_AGENTS = [
     enabled: true,
     isDirector: true,
     isProductManager: false,
+    model: 'gpt-6.3-astra',
     directorRank: 1,
     accent: '#ffb454',
   },
@@ -39,6 +41,7 @@ export const DEFAULT_AGENTS = [
     enabled: true,
     isDirector: false,
     isProductManager: false,
+    model: '',
     accent: '#5b9dff',
   },
   {
@@ -52,6 +55,7 @@ export const DEFAULT_AGENTS = [
     enabled: true,
     isDirector: false,
     isProductManager: false,
+    model: '',
     accent: '#ff6b9d',
   },
   {
@@ -65,6 +69,7 @@ export const DEFAULT_AGENTS = [
     enabled: true,
     isDirector: true,
     isProductManager: false,
+    model: '',
     directorRank: 2,
     accent: '#42d6b4',
   },
